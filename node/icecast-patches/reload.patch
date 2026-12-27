@@ -1,0 +1,151 @@
+Description: Fix crashes and deadlocks when the configuration is reloaded under load
+ Found with AddressSanitizer while sources connect, listeners come and go and the
+ configuration is reloaded every second:
+  * admin.c: listing listeners never released two listen socket read locks, so the
+    next reload blocked the whole server.
+  * client.c, slave.c: configuration, listen socket and global locks were taken in
+    different orders by different threads.
+  * acl.c: the reference counter was changed from several threads without protection.
+  * source.c, stats.c: statistics could read the format and history of a source that
+    was just being freed.
+  * connection_handle.c: a refused source was logged after it had been freed.
+Author: ORCA STREAM project
+Applies-To: Icecast 2.5.0
+--- a/src/acl.c
++++ b/src/acl.c
+@@ -225,7 +225,8 @@
+     if (!acl)
+         return;
+ 
+-    acl->refcount++;
++    /* shared between the configuration and client threads */
++    __atomic_add_fetch(&acl->refcount, 1, __ATOMIC_RELAXED);
+ }
+ 
+ void acl_release(acl_t * acl)
+@@ -233,8 +234,7 @@
+     if (!acl)
+         return;
+ 
+-    acl->refcount--;
+-    if (acl->refcount)
++    if (__atomic_sub_fetch(&acl->refcount, 1, __ATOMIC_ACQ_REL))
+         return;
+ 
+     config_clear_http_header(acl->http_headers);
+--- a/src/admin.c
++++ b/src/admin.c
+@@ -964,10 +964,12 @@
+         sock = listensocket_get_listener(con->listensocket_real)->id;
+         if (sock)
+             xmlNewTextChild(node, NULL, XMLSTR("listensocketreal"), XMLSTR(sock));
++        listensocket_release_listener(con->listensocket_real);
+ 
+         sock = listensocket_get_listener(con->listensocket_effective)->id;
+         if (sock)
+             xmlNewTextChild(node, NULL, XMLSTR("listensocketeffective"), XMLSTR(sock));
++        listensocket_release_listener(con->listensocket_effective);
+     }
+ 
+     do {
+--- a/src/client.c
++++ b/src/client.c
+@@ -1123,6 +1123,10 @@
+         protocol = client->protocol;
+     }
+ 
++    /* A reload locks the configuration first and the listen sockets second. Keep that order. */
++    if (!host)
++        config = config_get_config();
++
+     if (!host && listensocket) {
+         listener = listensocket_get_listener(listensocket);
+         if (listener) {
+@@ -1135,7 +1139,6 @@
+     }
+ 
+     if (!host) {
+-        config = config_get_config();
+         host = config->hostname;
+         if (!port)
+             port = config->port;
+--- a/src/connection_handle.c
++++ b/src/connection_handle.c
+@@ -272,8 +272,9 @@
+             fserve_add_client_callback(client, source_client_callback, source);
+         }
+     } else {
+-        client_send_error_by_id(client, ICECAST_ERROR_CON_MOUNT_IN_USE);
++        /* the client may be gone as soon as the answer is queued */
+         ICECAST_LOG_WARN("Mountpoint %#H in use", client->uri);
++        client_send_error_by_id(client, ICECAST_ERROR_CON_MOUNT_IN_USE);
+     }
+ }
+ 
+--- a/src/slave.c
++++ b/src/slave.c
+@@ -884,8 +884,11 @@
+         global_lock();
+         if (global.schedule_config_reread) {
+             ICECAST_LOG_INFO("Reloading config for reload was queued");
+-            config_reread_config();
+             global.schedule_config_reread = 0;
++            /* Other threads take the global lock while they hold the configuration. */
++            global_unlock();
++            config_reread_config();
++            global_lock();
+         }
+         active = global.sources || (global.sources_update + server_idle_timeout) > time(NULL);
+         global_unlock();
+--- a/src/source.c
++++ b/src/source.c
+@@ -227,6 +227,8 @@
+ 
+ void source_clear_source (source_t *source)
+ {
++    format_plugin_t *old_format;
++    playlist_t *old_history;
+     int c;
+ 
+     ICECAST_LOG_DEBUG("clearing source %#H", source->mount);
+@@ -281,9 +283,17 @@
+                 avl_get_first(source->pending_tree)->key, _free_client);
+     }
+ 
+-    if (source->format && source->format->free_plugin)
+-        source->format->free_plugin (source->format);
++    /* The statistics read format and history while holding the source tree. */
++    avl_tree_wlock(global.source_tree);
++    old_format = source->format;
+     source->format = NULL;
++    old_history = source->history;
++    source->history = NULL;
++    avl_tree_unlock(global.source_tree);
++
++    if (old_format && old_format->free_plugin)
++        old_format->free_plugin(old_format);
++    playlist_release(old_history);
+ 
+     /* Lets clear out the source queue too */
+     while (source->stream_data)
+@@ -320,9 +330,6 @@
+     free(source->dumpfilename);
+     source->dumpfilename = NULL;
+ 
+-    playlist_release(source->history);
+-    source->history = NULL;
+-
+     if (source->intro_file)
+     {
+         fclose (source->intro_file);
+--- a/src/stats.c
++++ b/src/stats.c
+@@ -931,7 +931,7 @@
+                         __add_metadata(metadata, source_real->format->vc.user_comments[i]);
+                 }
+ 
+-                if (source_real->running)
++                if (source_real->running && source_real->format)
+                     xmlNewTextChild(xmlnode, NULL, XMLSTR("content-type"), XMLSTR(source_real->format->contenttype));
+ 
+                 if (flags & STATS_XML_FLAG_SHOW_LISTENERS) {

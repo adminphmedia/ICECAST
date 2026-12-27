@@ -1,0 +1,99 @@
+import pg from 'pg'
+import { env } from './env.ts'
+
+pg.types.setTypeParser(20, Number)
+pg.types.setTypeParser(1700, Number)
+export const pool = new pg.Pool({ connectionString: env.databaseUrl, max: 15 })
+
+export type Row = Record<string, any>
+type Queryable = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }> }
+
+export const q = async <T = Row>(text: string, params: unknown[] = [], c: Queryable = pool): Promise<T[]> => (await c.query(text, params)).rows
+export const one = async <T = Row>(text: string, params: unknown[] = [], c: Queryable = pool): Promise<T | null> => (await c.query(text, params)).rows[0] ?? null
+
+export async function tx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const c = await pool.connect()
+  try {
+    await c.query('begin')
+    const r = await fn(c)
+    await c.query('commit')
+    return r
+  } catch (e) {
+    await c.query('rollback')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/** Append only: never edit a migration that has been released. */
+const migrations: string[] = [
+  `
+create table customers (id uuid primary key default gen_random_uuid(), name text not null, data jsonb not null default '{}', active boolean not null default true, created_at timestamptz not null default now());
+create table users (id uuid primary key default gen_random_uuid(), username text not null, email text, password_hash text not null,
+  role text not null check (role in ('admin','operator','customer','station')), customer_id uuid references customers on delete restrict,
+  extra_permissions text[] not null default '{}', active boolean not null default true, must_change_password boolean not null default false,
+  language text not null default 'cs', theme text not null default 'system', totp_secret text, totp_enabled boolean not null default false, totp_last_step bigint not null default 0,
+  recovery_hashes text[] not null default '{}', last_login_at timestamptz, created_at timestamptz not null default now());
+create unique index users_username on users (lower(username));
+create unique index users_email on users (lower(email)) where email is not null;
+create table sessions (token_hash text primary key, user_id uuid not null references users on delete cascade, created_at timestamptz not null default now(), expires_at timestamptz not null, ip text);
+create table password_resets (token_hash text primary key, user_id uuid not null references users on delete cascade, expires_at timestamptz not null);
+create table api_keys (id uuid primary key default gen_random_uuid(), name text not null, prefix text not null, token_hash text not null unique, old_token_hash text, old_expires_at timestamptz,
+  permissions text[] not null, station_ids uuid[] not null default '{}', expires_at timestamptz, last_used_at timestamptz, created_by uuid references users on delete set null, created_at timestamptz not null default now());
+create table audit_log (id bigserial primary key, time timestamptz not null default now(), username text, action text not null, target text, detail jsonb not null default '{}', ip text);
+create index on audit_log (time desc);
+create table settings (key text primary key, value jsonb not null);
+
+create table nodes (id uuid primary key default gen_random_uuid(), name text not null, location text not null default '', public_host text, token_hash text unique, enroll_hash text, enroll_expires_at timestamptz,
+  max_bandwidth_bps bigint, maintenance boolean not null default false, desired_revision integer not null default 1, applied_revision integer not null default 0, apply_error text,
+  last_event_seq bigint not null default 0, last_seen_at timestamptz, agent_version text, created_at timestamptz not null default now());
+create table instances (id uuid primary key default gen_random_uuid(), node_id uuid not null references nodes on delete restrict, name text not null, engine text not null check (engine in ('icecast','icecast-kh')),
+  role text not null default 'origin' check (role in ('origin','edge')), draft jsonb not null, active jsonb not null, draft_revision integer not null default 1, active_revision integer not null default 1, created_at timestamptz not null default now());
+create table instance_revisions (instance_id uuid not null references instances on delete cascade, revision integer not null, config jsonb not null, note text, created_by text, created_at timestamptz not null default now(), primary key (instance_id, revision));
+create table certificates (id uuid primary key default gen_random_uuid(), name text not null, cert_pem text not null, key_enc text not null, info jsonb not null, created_at timestamptz not null default now());
+create table user_lists (id uuid primary key default gen_random_uuid(), name text not null unique, created_at timestamptz not null default now());
+create table user_list_users (list_id uuid not null references user_lists on delete cascade, username text not null, password_enc text not null, primary key (list_id, username));
+
+create table stations (id uuid primary key default gen_random_uuid(), name text not null, slug text not null unique, customer_id uuid references customers on delete restrict, node_id uuid not null references nodes on delete restrict,
+  active boolean not null default true, expires_at timestamptz, data jsonb not null default '{}', routing jsonb not null default '{}', processing jsonb not null default '{}', created_at timestamptz not null default now());
+create table user_stations (user_id uuid not null references users on delete cascade, station_id uuid not null references stations on delete cascade, primary key (user_id, station_id));
+create table sources (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, priority integer not null, enabled boolean not null default true, data jsonb not null, password_enc text);
+create table encoder_profiles (id uuid primary key default gen_random_uuid(), name text not null unique, data jsonb not null, built_in boolean not null default false);
+create table outputs (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, instance_id uuid references instances on delete restrict, mount_name text,
+  profile_id uuid references encoder_profiles on delete restrict, position integer not null default 0, enabled boolean not null default true, data jsonb not null, password_enc text);
+create unique index outputs_mount on outputs (instance_id, mount_name);
+create table domains (id uuid primary key default gen_random_uuid(), host text not null unique, station_id uuid references stations on delete cascade, dns_ok boolean not null default false, status text not null default 'pending', not_after timestamptz);
+create table media_files (id uuid primary key default gen_random_uuid(), station_id uuid references stations on delete cascade, kind text not null, name text not null, size_bytes bigint not null, content_type text not null, sha256 text not null, created_at timestamptz not null default now());
+
+create table commands (id uuid primary key default gen_random_uuid(), node_id uuid references nodes on delete cascade, kind text not null, args jsonb not null, status text not null default 'queued', result jsonb, error text, created_at timestamptz not null default now(), finished_at timestamptz);
+create index on commands (node_id, status);
+create table events (id bigserial primary key, time timestamptz not null default now(), type text not null, station_id uuid references stations on delete cascade, instance_id uuid references instances on delete cascade, node_id uuid references nodes on delete cascade, mount_name text, detail jsonb not null default '{}');
+create index on events (time desc);
+create index on events (station_id, time desc);
+create table samples (bucket timestamptz not null, instance_id uuid not null references instances on delete cascade, mount_name text not null, station_id uuid references stations on delete cascade,
+  samples integer not null, listeners_sum bigint not null, listeners_max integer not null, bytes_out bigint not null, online_samples integer not null, primary key (bucket, instance_id, mount_name));
+create index on samples (station_id, bucket);
+create table node_samples (bucket timestamptz not null, node_id uuid not null references nodes on delete cascade, data jsonb not null, primary key (bucket, node_id));
+create table listener_sessions (id bigserial primary key, instance_id uuid not null references instances on delete cascade, station_id uuid references stations on delete cascade, mount_name text not null,
+  started_at timestamptz not null, ended_at timestamptz not null, duration integer not null, ip text, listener_hash text, country text, player text, user_agent text, referer text, username text, bytes_out bigint not null, codec text, bitrate integer,
+  dedupe text not null unique);
+create index on listener_sessions (station_id, started_at);
+create table source_connections (id bigserial primary key, source_id uuid not null references sources on delete cascade, connected_at timestamptz not null, disconnected_at timestamptz, ip text, user_agent text, reason text);
+create table tracks (id bigserial primary key, station_id uuid not null references stations on delete cascade, time timestamptz not null, artist text, title text not null, artwork_url text, listeners integer);
+create index on tracks (station_id, time desc);
+create table backups (id uuid primary key default gen_random_uuid(), created_at timestamptz not null default now(), kind text not null, size_bytes bigint not null, file text not null);
+`,
+]
+
+export async function migrate(): Promise<void> {
+  await tx(async c => {
+    await c.query('select pg_advisory_xact_lock(727001)')
+    await c.query('create table if not exists schema_version (version integer not null)')
+    const cur = (await c.query('select coalesce(max(version),0) v from schema_version')).rows[0].v as number
+    for (let i = cur; i < migrations.length; i++) {
+      await c.query(migrations[i]!)
+      await c.query('insert into schema_version values ($1)', [i + 1])
+    }
+  })
+}

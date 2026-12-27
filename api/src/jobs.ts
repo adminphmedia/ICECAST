@@ -1,0 +1,50 @@
+import type { FastifyBaseLogger } from 'fastify'
+import { q, one } from './db.ts'
+import { settings } from './auth.ts'
+import { addEvent, live, nodeOnline } from './live.ts'
+import { touchNode } from './compile.ts'
+import { createBackup, deleteBackup } from './backup.ts'
+
+const offline = new Set<string>()
+
+async function minute(): Promise<void> {
+  // Manual selections and temporary stations that have run out.
+  for (const s of await q("select * from stations where exists (select 1 from jsonb_array_elements(coalesce(routing->'overrides','[]')) o where (o->>'untilAt')::timestamptz <= now())")) {
+    await q("update stations set routing=jsonb_set(routing,'{overrides}',$2) where id=$1", [s.id, JSON.stringify(s.routing.overrides.filter((o: { untilAt: string | null }) => !o.untilAt || Date.parse(o.untilAt) > Date.now()))])
+    await touchNode(s.node_id)
+  }
+  for (const s of await q("select distinct node_id from stations where active and expires_at between now()-interval '70 seconds' and now()")) await touchNode(s.node_id)
+  await q("update commands set status='failed', error='No answer from the server', finished_at=now() where status in ('queued','running') and created_at < now()-interval '2 minutes'")
+  for (const n of await q('select id, name from nodes where last_seen_at is not null')) {
+    if (nodeOnline(n.id)) offline.delete(n.id)
+    else if (live.has(n.id) && !offline.has(n.id)) { offline.add(n.id); await addEvent({ type: 'node-offline', nodeId: n.id, detail: { node: n.name } }) }
+  }
+  const plan = { enabled: true, time: '03:30', keep: 14, ...(await one("select value from settings where key='backup'"))?.value }
+  const now = new Intl.DateTimeFormat('en-GB', { timeZone: (await settings()).timezone, hour: '2-digit', minute: '2-digit' }).format(new Date())
+  if (plan.enabled && now === plan.time && !(await one("select 1 from backups where kind='scheduled' and created_at>now()-interval '2 minutes'"))) {
+    await createBackup('scheduled')
+    for (const b of await q("select id from backups where kind='scheduled' order by created_at desc offset $1", [plan.keep])) await deleteBackup(b.id)
+  }
+}
+
+async function hourly(): Promise<void> {
+  const s = await settings(), days = (n: number) => `${n} days`
+  await q('delete from samples where bucket < now()-$1::interval', [days(s.statsRetentionDays)])
+  await q('delete from node_samples where bucket < now()-$1::interval', [days(Math.min(s.statsRetentionDays, 180))])
+  await q('delete from tracks where time < now()-$1::interval', [days(s.statsRetentionDays)])
+  await q('delete from events where time < now()-$1::interval', [days(s.statsRetentionDays)])
+  await q('delete from listener_sessions where started_at < now()-$1::interval', [days(s.sessionRetentionDays)])
+  // Only the network part is kept (first three numbers, or the first 48 bits of IPv6).
+  await q(`update listener_sessions set ip=case when ip like '%:%' then regexp_replace(ip,'^((?:[^:]*:){3}).*$','\\1:x') else regexp_replace(ip,'\\.[0-9]+$','.x') end, user_agent=null where started_at < now()-$1::interval and (ip not like '%x' or user_agent is not null)`, [days(s.anonymizeIpAfterDays)])
+  await q("update source_connections set ip=null where connected_at < now()-$1::interval and ip is not null", [days(Math.max(30, s.anonymizeIpAfterDays))])
+  await q("delete from sessions where expires_at<now()")
+  await q("delete from password_resets where expires_at<now()")
+  await q("delete from commands where created_at < now()-interval '7 days'")
+  await q("delete from audit_log where time < now()-interval '3 years'")
+}
+
+export function startJobs(log: FastifyBaseLogger): () => void {
+  const run = (f: () => Promise<void>, ms: number) => { let busy = false; return setInterval(async () => { if (busy) return; busy = true; try { await f() } catch (err) { log.error({ err }, 'job') } finally { busy = false } }, ms) }
+  const timers = [run(minute, 20_000), run(hourly, 3600_000)]
+  return () => timers.forEach(clearInterval)
+}

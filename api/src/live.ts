@@ -1,0 +1,79 @@
+import { EventEmitter } from 'node:events'
+import { q, one, type Row } from './db.ts'
+
+/** What the agents report. Kept in memory only: it is refreshed every two seconds. */
+export type MountStat = {
+  mountName: string; online: boolean; name: string | null; description: string | null; genre: string | null; url: string | null; contentType: string | null; subtype: string | null
+  bitrateKbps: number | null; sampleRate: number | null; channels: number | null; public: boolean; listeners: number; listenerPeak: number; maxListeners: number | null; slowListeners: number
+  title: string | null; artist: string | null; startedAt: string | null; sourceIp: string | null; sourceAgent: string | null; bytesIn: number; bytesOut: number; isRelay: boolean
+}
+export type InstanceReport = {
+  id: string; online: boolean; version: string | null; startedAt: string | null; listeners: number; clients: number; sources: number; listenerConnections: number; sourceConnections: number
+  bandwidthOutBps: number; bandwidthInBps: number; mounts: MountStat[]
+}
+export type Service = { name: string; kind: 'icecast' | 'engine' | 'agent'; status: 'running' | 'stopped' | 'failed' | 'starting'; since: string | null; restarts: number; cpuPercent: number | null; memoryBytes: number | null; openFiles: number | null; connections: number | null; id: string | null }
+export type HostStat = { cpuPercent: number; loadAverage: number; memoryUsedBytes: number; memoryTotalBytes: number; diskUsedBytes: number; diskTotalBytes: number; netOutBps: number; netInBps: number; netErrors: number; openFiles: number; connections: number }
+export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null }>; outputs: Record<string, { source: string; up: boolean }> }
+export type NodeReport = { host: HostStat; services: Service[]; instances: InstanceReport[]; stations: StationReport[] }
+
+export const live = new Map<string, NodeReport & { at: number }>()
+export const bus = new EventEmitter()
+bus.setMaxListeners(0)
+
+const FRESH = 15_000
+export const nodeOnline = (id: string) => Date.now() - (live.get(id)?.at ?? 0) < FRESH
+export const nodeReport = (id: string) => nodeOnline(id) ? live.get(id)! : null
+
+export function instanceReport(id: string): InstanceReport | null {
+  for (const [n, r] of live) if (nodeOnline(n)) { const i = r.instances.find(i => i.id === id); if (i) return i }
+  return null
+}
+export function stationReport(nodeId: string, id: string): StationReport | null {
+  return nodeReport(nodeId)?.stations.find(s => s.id === id) ?? null
+}
+
+export type NowPlaying = { artist: string | null; title: string; artworkUrl: string | null; startedAt: string }
+export const nowPlaying = new Map<string, NowPlaying>()
+
+export async function loadNowPlaying(): Promise<void> {
+  for (const t of await q("select distinct on (station_id) * from tracks where time > now() - interval '1 hour' order by station_id, time desc"))
+    nowPlaying.set(t.station_id, { artist: t.artist, title: t.title, artworkUrl: t.artwork_url, startedAt: t.time.toISOString() })
+}
+
+export async function setNowPlaying(stationId: string, artist: string | null, title: string, artworkUrl: string | null, at = new Date(), listeners: number | null = null): Promise<void> {
+  const prev = nowPlaying.get(stationId)
+  if (prev && prev.title === title && (prev.artist ?? '') === (artist ?? '') && at.getTime() - Date.parse(prev.startedAt) < 1200e3) {
+    if (artworkUrl) prev.artworkUrl = artworkUrl
+    return
+  }
+  const now: NowPlaying = { artist: artist || null, title, artworkUrl, startedAt: at.toISOString() }
+  nowPlaying.set(stationId, now)
+  await q('insert into tracks(station_id,time,artist,title,artwork_url,listeners) values ($1,$2,$3,$4,$5,$6)', [stationId, at, now.artist, title, artworkUrl, listeners])
+  bus.emit('track', { stationId, ...now })
+}
+
+export async function addEvent(e: { type: string; time?: Date; stationId?: string | null; instanceId?: string | null; nodeId?: string | null; mountName?: string | null; detail?: Record<string, string> }): Promise<void> {
+  const r = await one(`insert into events(time,type,station_id,instance_id,node_id,mount_name,detail) values (coalesce($1,now()),$2,
+      (select id from stations where id=$3),(select id from instances where id=$4),(select id from nodes where id=$5),$6,$7) returning *`,
+    [e.time ?? null, e.type, e.stationId ?? null, e.instanceId ?? null, e.nodeId ?? null, e.mountName ?? null, JSON.stringify(e.detail ?? {})])
+  bus.emit('activity', toActivity(r!))
+}
+export const toActivity = (r: Row) => ({ id: String(r.id), time: r.time, stationId: r.station_id, instanceId: r.instance_id, type: r.type, mountName: r.mount_name, detail: r.detail })
+
+/** Queue a command for the agent. The agent holds an open request, so it usually starts within milliseconds. */
+export async function command(nodeId: string, kind: string, args: object): Promise<string> {
+  const r = await one('insert into commands(node_id,kind,args) values ($1,$2,$3) returning id', [nodeId, kind, JSON.stringify(args)])
+  bus.emit(`wake:${nodeId}`)
+  return r!.id
+}
+export function waitCommand(id: string, ms: number): Promise<Row | null> {
+  return new Promise((resolve, reject) => {
+    const done = () => { clearTimeout(t); bus.off(`command:${id}`, done); one('select * from commands where id=$1', [id]).then(resolve, reject) }
+    const t = setTimeout(done, ms)
+    bus.on(`command:${id}`, done)
+  })
+}
+export const wakeNode = (nodeId: string) => bus.emit(`wake:${nodeId}`)
+
+/** One connected listener as the agent reads it from Icecast. */
+export type LiveListenerRaw = { id: string; ip: string; userAgent: string | null; username: string | null; role: string | null; referer: string | null; connectedSeconds: number; tls: boolean; protocol: string }

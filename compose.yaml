@@ -1,0 +1,49 @@
+# The complete server on one machine. Start it with ./install.sh
+name: orca
+x-log: &log { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: orca, POSTGRES_DB: orca, POSTGRES_PASSWORD: "${DB_PASSWORD:?run ./install.sh first}" }
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: [CMD-SHELL, pg_isready -U orca], interval: 5s, retries: 20 }
+    logging: *log
+  api:
+    build: { context: ., dockerfile: api/Dockerfile }
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://orca:${DB_PASSWORD}@db/orca
+      ORCA_MASTER_KEY: ${ORCA_MASTER_KEY}
+      ORCA_LOCAL_NODE_TOKEN: ${ORCA_NODE_TOKEN}
+      ORCA_SETUP_TOKEN: ${ORCA_SETUP_TOKEN}
+      ORCA_DOMAIN: ${ORCA_DOMAIN}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      SMTP_URL: ${SMTP_URL}
+      MAIL_FROM: ${MAIL_FROM}
+      TRUST_PROXY: "1"
+    volumes: [api:/data]
+    # Only for this machine; the outside world goes through the web server.
+    ports: ["127.0.0.1:8080:8080"]
+    logging: *log
+  # Broadcasting. Does not depend on the services above: it goes on when they stop.
+  node:
+    build: ./node
+    restart: unless-stopped
+    network_mode: host
+    environment: { ORCA_API_URL: "http://127.0.0.1:8080", ORCA_NODE_TOKEN: "${ORCA_NODE_TOKEN}", TZ: "${TZ:-Europe/Prague}" }
+    volumes: [node:/data]
+    ulimits: { nofile: 65536 }
+    stop_grace_period: 15s
+    logging: *log
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment: { SITE: "${SITE:-http://localhost:8081}", ACME_OPTION: "${ACME_EMAIL:+email ${ACME_EMAIL}}" }
+    volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro, web:/data]
+    profiles: [web]
+    logging: *log
+volumes: { db: {}, api: {}, node: {}, web: {} }

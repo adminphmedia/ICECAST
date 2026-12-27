@@ -1,0 +1,33 @@
+#!/bin/sh
+# Installs or updates ORCA STREAM on a Linux server with Docker.
+# Usage: ./install.sh stream.example.org https://my-app.lovable.app
+set -eu
+cd "$(dirname "$0")"
+docker compose version >/dev/null 2>&1 || { echo "Docker with the compose plugin is missing. Install it: https://docs.docker.com/engine/install/"; exit 1; }
+rnd() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+get() { sed -n "s/^$1=//p" .env | head -1; }
+set_() { if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
+
+umask 077
+[ -f .env ] || cp .env.example .env
+chmod 600 .env
+for k in ORCA_MASTER_KEY DB_PASSWORD ORCA_NODE_TOKEN ORCA_SETUP_TOKEN; do [ -n "$(get $k)" ] || set_ $k "$(rnd)"; done
+if [ -n "${1:-}" ]; then
+  case "$1" in *[!a-zA-Z0-9.-]*) echo "Enter only the name of the server, for example stream.example.org"; exit 1;; esac
+  set_ ORCA_DOMAIN "$1"
+fi
+[ -z "${2:-}" ] || set_ CORS_ORIGINS "$2"
+D="$(get ORCA_DOMAIN)"
+if [ -n "$D" ]; then set_ SITE "$D"; set_ PUBLIC_URL "https://$D"; else set_ SITE "http://localhost:8081"; set_ PUBLIC_URL "http://localhost:8081"; fi
+
+echo "Building, the first time takes several minutes..."
+docker compose --profile web build --quiet
+docker compose --profile web up -d --remove-orphans
+i=0; until docker compose exec -T api node -e "fetch('http://127.0.0.1:8080/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null; do i=$((i+1)); [ $i -lt 60 ] || { echo "The API did not start:"; docker compose logs --tail 30 api; exit 1; }; sleep 2; done
+
+echo
+echo "ORCA STREAM is running at $(get PUBLIC_URL)"
+echo "API address for the administration (VITE_API_URL): $(get PUBLIC_URL)"
+echo "One-time code for the first sign-in: $(get ORCA_SETUP_TOKEN)"
+echo "Keep a copy of the file .env in a safe place: backups cannot be read without it."
+echo "Open in the firewall: 80 and 443 (listeners, administration) and 8000 (studio encoders)."

@@ -1,0 +1,13 @@
+# An additional broadcasting server. The administration shows the command with a one-time code.
+name: orca-node
+services:
+  node:
+    build: ./node
+    restart: unless-stopped
+    network_mode: host
+    environment: { ORCA_API_URL: "${ORCA_API_URL:?}", ORCA_ENROLL_CODE: "${ORCA_ENROLL_CODE:-}", TZ: "${TZ:-Europe/Prague}" }
+    volumes: [node:/data]
+    ulimits: { nofile: 65536 }
+    stop_grace_period: 15s
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+volumes: { node: {} }

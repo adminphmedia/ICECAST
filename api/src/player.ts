@@ -1,0 +1,51 @@
+export const codecLabel = (codec: string, kbps: number | null) => `${{ mp3: 'MP3', aac: 'AAC', 'he-aac': 'HE-AAC', 'he-aac-v2': 'HE-AAC v2', opus: 'Opus', vorbis: 'Ogg Vorbis', flac: 'FLAC' }[codec] ?? codec}${kbps ? ` ${kbps} kb/s` : ''}`
+
+type Data = { slug: string; name: string; description: string | null; logoUrl: string | null; color: string | null; nowPlaying: { artist: string | null; title: string; artworkUrl: string | null } | null; streams: { url: string; codec: string | null; label: string }[]; lang: 'cs' | 'en' }
+const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+const T = { cs: { play: 'Přehrát', stop: 'Zastavit', volume: 'Hlasitost', quality: 'Kvalita', connecting: 'Připojuji…', error: 'Vysílání teď není dostupné. Zkouším to znovu.', open: 'Otevřít v přehrávači' }, en: { play: 'Play', stop: 'Stop', volume: 'Volume', quality: 'Quality', connecting: 'Connecting…', error: 'The broadcast is not available right now. Trying again.', open: 'Open in a player' } }
+
+/** Text colour that stays readable on the station's own colour. */
+function onColor(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }) as [number, number, number]
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#111' : '#fff'
+}
+
+/** A self-contained page, meant to be opened directly or placed in an iframe. */
+export function playerPage(d: Data): string {
+  const t = T[d.lang], color = d.color ?? '#1f6feb', data = JSON.stringify({ slug: d.slug, name: d.name, logo: d.logoUrl, streams: d.streams, now: d.nowPlaying, t }).replaceAll('<', '\\u003c')
+  return `<!DOCTYPE html>
+<html lang="${d.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(d.name)}</title>
+<meta property="og:title" content="${esc(d.name)}">${d.description ? `<meta property="og:description" content="${esc(d.description)}">` : ''}${d.logoUrl ? `<meta property="og:image" content="${esc(d.logoUrl)}"><link rel="icon" href="${esc(d.logoUrl)}">` : ''}
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--text:#15181d;--muted:#5b6472;--line:#dfe3e8;--brand:${color};--on:${onColor(color)}}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--text:#eef1f5;--muted:#a0a8b5;--line:#2b303a}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif;padding:12px}
+main{width:100%;max-width:440px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;grid-template-columns:auto 1fr;gap:6px 16px;align-items:center}
+img{width:72px;height:72px;border-radius:10px;object-fit:cover;background:var(--line)}h1{font-size:18px;margin:0;overflow-wrap:anywhere}
+#now{margin:2px 0 0;color:var(--muted);min-height:1.45em;overflow-wrap:anywhere}.row{grid-column:1/-1;display:flex;gap:14px;align-items:center;margin-top:10px}
+#play{flex:none;width:56px;height:56px;border:0;border-radius:50%;background:var(--brand);color:var(--on);cursor:pointer;display:grid;place-items:center}#play svg{width:24px;height:24px;fill:currentColor}
+:focus-visible{outline:3px solid var(--brand);outline-offset:3px}input{flex:1;min-width:0;accent-color:var(--brand);height:28px}select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;max-width:50%}
+a{color:var(--muted);font-size:14px}.nologo{grid-template-columns:1fr}
+</style></head><body><main class="${d.logoUrl ? '' : 'nologo'}">${d.logoUrl ? `<img id="art" src="${esc(d.logoUrl)}" alt="">` : ''}
+<div><h1>${esc(d.name)}</h1><p id="now" aria-live="polite"></p></div>
+<div class="row"><button id="play" aria-label="${t.play}"></button><input id="vol" type="range" min="0" max="1" step="0.02" aria-label="${t.volume}">${d.streams.length > 1 ? `<select id="q" aria-label="${t.quality}">${d.streams.map((s, i) => `<option value="${i}">${esc(s.label)}</option>`).join('')}</select>` : ''}</div>
+<div class="row" style="margin-top:4px"><a href="/api/v1/public/stations/${d.slug}.m3u">${t.open}</a></div></main>
+<script>
+const D=${data},$=i=>document.getElementById(i),audio=new Audio(),btn=$('play'),now=$('now'),q=$('q');audio.preload='none';
+const icon=on=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+(on?'M6 6h12v12H6z':'M7 4l14 8-14 8z')+'"/></svg>';
+let want=false,wait=1000,timer,msg='';
+const types={mp3:'audio/mpeg',aac:'audio/aac','he-aac':'audio/aac','he-aac-v2':'audio/aac',opus:'audio/ogg; codecs=opus',vorbis:'audio/ogg; codecs=vorbis',flac:'audio/ogg; codecs=flac'};
+let cur=Math.max(0,D.streams.findIndex(s=>!s.codec||audio.canPlayType(types[s.codec]||'')));if(q)q.value=cur;
+function show(){now.textContent=msg||(D.now?(D.now.artist?D.now.artist+' – ':'')+D.now.title:'');btn.innerHTML=icon(want);btn.setAttribute('aria-label',want?D.t.stop:D.t.play);
+ const a=$('art');if(a){const u=D.now&&D.now.artworkUrl||D.logo;if(a.getAttribute('src')!==u)a.src=u}
+ if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:D.now?D.now.title:D.name,artist:D.now&&D.now.artist||D.name,artwork:[{src:D.now&&D.now.artworkUrl||D.logo||''}].filter(x=>x.src)})}
+function start(){if(!D.streams.length)return;want=true;msg=D.t.connecting;show();const u=D.streams[cur].url;audio.src=u+(u.includes('?')?'&':'?')+'t='+Date.now();audio.play().catch(e=>{if(e.name==='NotAllowedError')stop()})}
+function stop(){want=false;clearTimeout(timer);msg='';audio.removeAttribute('src');audio.load();show()}
+function retry(){if(!want)return;msg=D.t.error;show();clearTimeout(timer);timer=setTimeout(start,wait);wait=Math.min(wait*2,30000)}
+audio.onplaying=()=>{msg='';wait=1000;show()};audio.onerror=()=>audio.getAttribute('src')&&retry();audio.onended=retry;
+btn.onclick=()=>want?stop():start();$('vol').value=audio.volume=Number(localStorage.getItem('vol')||.9);$('vol').oninput=e=>{audio.volume=e.target.value;localStorage.setItem('vol',e.target.value)};
+if(q)q.onchange=()=>{cur=Number(q.value);if(want)start()};
+if('mediaSession'in navigator){navigator.mediaSession.setActionHandler('play',start);navigator.mediaSession.setActionHandler('pause',stop);navigator.mediaSession.setActionHandler('stop',stop)}
+new EventSource('/api/v1/public/stations/'+D.slug+'/events').addEventListener('now-playing',e=>{D.now=JSON.parse(e.data);show()});show();
+</script></body></html>`
+}

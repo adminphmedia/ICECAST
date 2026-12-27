@@ -1,0 +1,265 @@
+import { createHash } from 'node:crypto'
+import { q, one, type Row } from './db.ts'
+import { decrypt, derive } from './crypto.ts'
+import { wakeNode } from './live.ts'
+import { type IcecastConfig, Mount, renderIcecast, renderKh, type RenderContext } from './icecast.ts'
+
+/** Everything a node needs to broadcast on its own. The agent stores it on disk, so an API outage does not stop anything. */
+export type DesiredState = {
+  /** Intro and fallback files served by Icecast. */
+  webFiles: { id: string; sha256: string; ext: string }[]
+  revision: number
+  maintenance: boolean
+  instances: { id: string; name: string; engine: string; port: number; adminUser: string; adminPassword: string; files: Record<string, string>; publicMounts: Record<string, { stationId: string | null; codec: string | null; bitrate: number | null }> }[]
+  stations: { id: string; name: string; script: string; playlists: Record<string, string[]>; media: { id: string; sha256: string; ext: string }[]; sources: Record<string, { instanceId: string; mountName: string }>; outputs: string[]; forced: { outputId: string | null; sourceId: string; untilAt: string | null }[] }[]
+}
+
+export const NODE_DATA = '/data'
+export const engineSecret = (instanceId: string) => derive(`engine:${instanceId}`)
+export const outputSecret = (outputId: string) => derive(`output:${outputId}`)
+export const ENGINE_USER = 'orca-engine'
+
+/** Liquidsoap string literal. '#' is escaped because "#{...}" would be evaluated. */
+const liq = (s: string) => JSON.stringify(s).replaceAll('#', '\\x23')
+const f = (n: number) => { const s = String(Number(n)); return /[.e]/.test(s) ? s : `${s}.` }
+
+export const mimeOf: Record<string, string> = { mp3: 'audio/mpeg', aac: 'audio/aac', 'he-aac': 'audio/aac', 'he-aac-v2': 'audio/aac', opus: 'audio/ogg', vorbis: 'audio/ogg', flac: 'audio/ogg' }
+
+function encoder(p: Row): string {
+  const rate = p.sampleRate as number, ch = p.channels as number, br = (p.bitrateKbps ?? 128) as number
+  switch (p.codec) {
+    case 'mp3': return p.vbr ? `%mp3.vbr(samplerate=${rate}, stereo=${ch === 2}, quality=${br >= 192 ? 2 : br >= 128 ? 4 : 6})` : `%mp3(bitrate=${br}, samplerate=${rate}, stereo=${ch === 2})`
+    case 'aac': case 'he-aac': case 'he-aac-v2': {
+      const profile = { aac: 2, 'he-aac': 5, 'he-aac-v2': 29 }[p.codec as string]
+      return `%external(process=${liq(`fdkaac -S -p ${profile} -b ${br * 1000} -f 2 -I -o - -`)}, samplerate=${rate}, channels=${ch}, header=true, restart_on_crash=true)`
+    }
+    case 'opus': return `%ogg(%opus(bitrate=${br}, samplerate=48000, channels=${ch}, application="audio"))`
+    case 'vorbis': return `%ogg(%vorbis.cbr(bitrate=${br}, samplerate=${rate}, channels=${ch}))`
+    case 'flac': return `%ogg(%flac(samplerate=${rate}, channels=${ch}, compression=5, bits_per_sample=16))`
+  }
+  throw new Error(`Unknown codec ${p.codec}`)
+}
+
+function processing(v: string, p: Row): string[] {
+  if (!p?.enabled) return [`${v} = limit(threshold=-1., ${v})`]
+  const out: string[] = []
+  if (p.inputGainDb) out.push(`${v} = amplify(lin_of_dB(${f(p.inputGainDb)}), ${v})`)
+  if (p.highpassHz) out.push(`${v} = filter.iir.butterworth.high(frequency=${f(p.highpassHz)}, order=2, ${v})`)
+  if (p.lowpassHz) out.push(`${v} = filter.iir.butterworth.low(frequency=${f(p.lowpassHz)}, order=2, ${v})`)
+  for (const e of p.equalizer ?? []) if (e.gainDb) out.push(`${v} = filter.iir.eq.peak(frequency=${f(e.frequency)}, gain=${f(e.gainDb)}, q=${f(e.q)}, ${v})`)
+  if (p.compressor?.enabled) out.push(`${v} = compress(threshold=${f(p.compressor.thresholdDb)}, ratio=${f(p.compressor.ratio)}, attack=${f(p.compressor.attackMs)}, release=${f(p.compressor.releaseMs)}, ${v})`)
+  if (p.stereoWidth && p.stereoWidth !== 1) out.push(`${v} = stereo.width(${f(p.stereoWidth - 1)}, ${v})`)
+  if (p.normalize?.enabled) out.push(`${v} = normalize(lufs=true, track_sensitive=false, target=${f(p.normalize.targetLufs)}, ${v})`)
+  if (p.outputGainDb) out.push(`${v} = amplify(lin_of_dB(${f(p.outputGainDb)}), ${v})`)
+  // The limiter is always last and cannot be switched off: it protects against clipping.
+  out.push(`${v} = limit(threshold=${f(p.limiter?.enabled ? Math.min(0, p.limiter.thresholdDb) : -1)}, ${v})`)
+  return out
+}
+
+type Ctx = { instances: Row[]; sources: Row[]; outputs: Row[]; profiles: Map<string, Row>; allOutputs: Row[] }
+const portOf = (i: Row) => (i.active as IcecastConfig).listenSockets.find(s => s.type === 'normal' && !s.shoutcastCompat)!.port
+
+export function routesFor(station: Row, outputId: string, sources: Row[]): Row[] {
+  const enabled = sources.filter(s => s.enabled)
+  const routes = ((station.routing.routes ?? []) as Row[]).filter(r => r.outputId === outputId)
+  if (!routes.length) return [...enabled].sort((a, b) => a.priority - b.priority)
+  return routes.sort((a, b) => a.priority - b.priority).map(r => enabled.find(s => s.id === r.sourceId)).filter(Boolean) as Row[]
+}
+
+function sourceUrl(s: Row, ingest: Row, ctx: Ctx): string | null {
+  if (s.data.kind === 'pull') return s.data.url
+  if (s.data.kind === 'push') return `http://${ENGINE_USER}:${engineSecret(ingest.id)}@127.0.0.1:${portOf(ingest)}${encodeURI(s.data.mountName)}`
+  if (s.data.kind === 'station') {
+    const o = ctx.allOutputs.find(o => o.station_id === s.data.stationSourceId && o.enabled && o.instance_id && o.data.type === 'icecast')
+    if (!o) return null
+    const local = ctx.instances.find(i => i.id === o.instance_id)
+    return local ? `http://127.0.0.1:${portOf(local)}${encodeURI(o.mount_name)}` : o.public_host ? `http://${o.public_host}:${portOf({ active: o.active })}${encodeURI(o.mount_name)}` : null
+  }
+  return null
+}
+
+export function stationScript(st: Row, ctx: Ctx): string {
+  const sources = ctx.sources.filter(s => s.station_id === st.id && s.enabled)
+  const outputs = ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.profile_id && ['icecast', 'remote'].includes(o.data.type))
+  const ingest = ctx.instances[0]!
+  const dir = `${NODE_DATA}/stations/${st.id}`
+  const L = [
+    `# ${st.name.replace(/[\r\n]/g, ' ')} - generated by ORCA STREAM`,
+    '%include "/opt/orca/orca.liq"',
+    'settings.log.stdout := true', 'settings.log.level := 3',
+    'settings.server.socket := true', 'settings.server.socket.path := environment.get(default="/tmp/engine.sock", "ORCA_SOCKET")', 'settings.server.socket.permissions := 0o600', '',
+  ]
+  const usable: Row[] = []
+  sources.forEach((s, i) => {
+    const n = `s${i}`, d = s.data
+    if (d.kind === 'playlist') {
+      if (!d.playlist?.fileIds?.length) return
+      L.push(`${n} = playlist(id=${liq(`in_${s.id}`)}, mode=${liq(d.playlist.mode === 'random' ? 'randomize' : 'normal')}, reload_mode="watch", ${liq(`${dir}/${s.id}.m3u`)})`)
+    } else {
+      const url = sourceUrl(s, ingest, ctx)
+      if (!url) return
+      L.push(`${n} = input.http(id=${liq(`in_${s.id}`)}, self_sync=false, max_buffer=5., poll_delay=2., timeout=${f(d.connectTimeout ?? 10)}, user_agent="ORCA-Engine/1.0", ${liq(url)})`)
+    }
+    // Everything downstream is stereo; mono studios are upmixed here.
+    L.push(`g${i} = orca_guard(name=${liq(s.id)}, silence_db=${f(d.silenceThresholdDb ?? -50)}, silence_seconds=${f(d.kind === 'playlist' ? 0 : d.silenceSeconds ?? 0)}, recovery=${f(d.kind === 'playlist' ? 0 : d.recoverySeconds ?? 30)}, max_switches=${d.kind === 'playlist' ? 0 : st.routing.maxSwitchesPer10Min ?? 3}, ${n})`)
+    usable.push({ ...s, var: `g${i}` })
+  })
+  L.push('')
+  // Every output has its own switch: any of them can be moved to another source without restarting the engine.
+  // Manual selections live in files next to the script, so changing them does not change the script either.
+  outputs.forEach((o, k) => {
+    const v = `p${k}`, sw = `sw${k}`, p = ctx.profiles.get(o.profile_id)!, d = o.data
+    L.push(`${sw} = orca_switch(outputs=[${liq(o.id)}], forced=orca_saved(${liq(`${dir}/forced-${o.id}`)}), crossfade=${f(st.routing.crossfadeSeconds ?? 0.5)}, [${routesFor(st, o.id, usable).map(s => s.var).join(', ')}])`)
+    L.push(`${v} = ${sw}.source`, ...processing(v, st.processing))
+    if (d.gainDb) L.push(`${v} = limit(threshold=-1., amplify(lin_of_dB(${f(d.gainDb)}), ${v}))`)
+    if (d.delaySeconds) L.push(`${v} = delay_line(${f(d.delaySeconds)}, ${v})`)
+    L.push(`${v} = mksafe(${v})`)
+    if (p.data.channels === 1) L.push(`${v} = mean(${v})`)
+    const shout = d.type === 'remote' && d.remote.protocol === 'shoutcast'
+    const common = `id=${liq(`out_${o.id}`)}, name=${liq(st.name)}, genre=${liq(st.data.genre ?? '')}, url=${liq(st.data.website ?? '')}, public=${!!d.public}${shout ? '' : `, description=${liq(st.data.description ?? '')}, format=${liq(mimeOf[p.data.codec]!)}`}, on_connect=fun () -> orca_event("output-up", [("output", ${liq(o.id)})]), on_disconnect=fun () -> orca_event("output-down", [("output", ${liq(o.id)})])`
+    if (d.type === 'remote') {
+      const r = d.remote
+      L.push(`${shout ? 'output.shoutcast' : 'output.icecast'}(${common}, host=${liq(r.host)}, port=${r.port}, user=${liq(r.username ?? 'source')}, password=${liq(o.password_enc ? decrypt(o.password_enc) : '')}${shout ? '' : `, mount=${liq(r.mountName ?? '/stream')}`}${r.tls ? ', transport=http.transport.ssl()' : ''}, ${encoder(p.data)}, ${v})`)
+    } else {
+      const inst = ctx.instances.find(i => i.id === o.instance_id)
+      if (inst) L.push(`output.icecast(${common}, host="127.0.0.1", port=${portOf(inst)}, user="source", password=${liq(outputSecret(o.id))}, mount=${liq(o.mount_name)}, send_icy_metadata=${!['opus', 'vorbis', 'flac'].includes(p.data.codec)}, ${encoder(p.data)}, ${v})`)
+    }
+    L.push('')
+  })
+  L.push(`orca_control(station=${liq(st.data.fallbackTitle || st.name)}, guards=[${usable.map(s => s.var).join(', ')}], switches=[${outputs.map((_, k) => `sw${k}`).join(', ')}])`)
+  if (!outputs.length) L.push('output.dummy(blank())')
+  return L.join('\n') + '\n'
+}
+
+/** Mounts and relays that belong to stations. They are added to what the admin wrote by hand. */
+export function managedMounts(inst: Row, ctx: Ctx, stations: Row[]): { mounts: Mount[]; relays: IcecastConfig['relays']; rates: Record<string, number> } {
+  const mounts: Mount[] = [], relays: IcecastConfig['relays'] = [], rates: Record<string, number> = {}
+  const denyAll = { type: 'anonymous', denyAll: true }
+  for (const st of stations) {
+    if (!st.active) continue
+    if (inst.id === ctx.instances[0]?.id) {
+      for (const s of ctx.sources.filter(s => s.station_id === st.id && s.enabled && s.data.kind === 'push')) {
+        mounts.push(Mount.parse({
+          managed: true, stationId: st.id, mountName: s.data.mountName, hidden: true, public: 'no', charset: s.data.charset ?? 'UTF-8', streamName: `${st.name} – ${s.data.name}`,
+          roles: [
+            { name: 'studio', type: 'static', matchMethods: ['source', 'put', 'get', 'post', 'options'], allowMethods: ['source', 'put', 'options'], allowAdmin: ['metadata', 'metadata.json', 'metadata.xsl'], allowWeb: false, options: { username: s.data.username || 'source', password: s.password_enc ? decrypt(s.password_enc) : derive(`unset:${s.id}`) } },
+            { name: 'engine', type: 'static', matchMethods: ['get', 'head', 'options'], allowMethods: ['get', 'head', 'options'], allowWeb: true, options: { username: ENGINE_USER, password: engineSecret(inst.id) } },
+            denyAll,
+          ],
+        }))
+      }
+    }
+    for (const o of ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.instance_id === inst.id && o.data.type === 'icecast')) {
+      const p = o.profile_id ? ctx.profiles.get(o.profile_id) : null
+      const limits = [o.data.maxListeners, st.data.maxListeners].filter((x): x is number => typeof x === 'number')
+      mounts.push(Mount.parse({
+        managed: true, stationId: st.id, mountName: o.mount_name, username: 'source', password: outputSecret(o.id), maxListeners: limits.length ? Math.min(...limits) : null, streamName: st.name, streamDescription: st.data.description || null,
+        streamUrl: st.data.website || null, genre: st.data.genre || null, bitrate: p?.data.bitrateKbps ? String(p.data.bitrateKbps) : null, contentType: p ? mimeOf[p.data.codec] : null, public: o.data.public ? 'yes' : 'no', hidden: !o.data.public, charset: 'UTF-8',
+        // About five seconds of audio for a quick start. The server-wide size would mean a long delay at low bitrates.
+        burstSize: p?.data.bitrateKbps ? Math.max(16384, p.data.bitrateKbps * 625) : null,
+      }))
+      if (st.data.maxBandwidthBps) rates[o.mount_name] = st.data.maxBandwidthBps
+      if (!p) {
+        const src = routesFor(st, o.id, ctx.sources.filter(s => s.station_id === st.id)).find(s => s.data.kind !== 'playlist')
+        const url = src && ctx.instances[0] ? sourceUrl(src, ctx.instances[0], ctx) : null
+        if (url) {
+          const u = new URL(url), user = decodeURIComponent(u.username), pw = decodeURIComponent(u.password)
+          u.username = u.password = ''
+          relays.push({ localMount: o.mount_name, onDemand: false, upstreams: [{ type: 'normal', uri: u.href, server: null, port: null, mount: null, username: user || null, password: pw || null, bindAddress: null, relayShoutcastMetadata: true }] })
+        }
+      }
+    }
+  }
+  return { mounts, relays, rates }
+}
+
+async function context(nodeId: string): Promise<{ ctx: Ctx; stations: Row[] }> {
+  const instances = await q('select * from instances where node_id=$1 order by created_at, id', [nodeId])
+  const stations = await q('select * from stations where node_id=$1 order by created_at, id', [nodeId])
+  const ids = stations.map(s => s.id)
+  const sources = await q('select * from sources where station_id = any($1) order by priority, id', [ids])
+  const outputs = await q('select * from outputs where station_id = any($1) or instance_id = any($2) order by position, id', [ids, instances.map(i => i.id)])
+  const allOutputs = await q('select o.*, i.active, n.public_host from outputs o join instances i on i.id=o.instance_id join nodes n on n.id=i.node_id order by o.position')
+  const profiles = new Map((await q('select * from encoder_profiles')).map(p => [p.id as string, p]))
+  return { ctx: { instances, sources, outputs, profiles, allOutputs }, stations }
+}
+
+export const renderContext = (inst: Row, cert: boolean): RenderContext => ({
+  dataDir: `${NODE_DATA}/instances/${inst.id}`, webRoot: `${NODE_DATA}/web`, adminRoot: '/usr/share/icecast2/admin', reportDb: '/usr/share/icecast2/report-db.xml', geoipPath: `${NODE_DATA}/geoip.mmdb`, hasCertificate: cert,
+})
+
+/** The configuration as Icecast will see it: the admin's part plus station mounts and internal sockets. */
+export async function fullConfig(inst: Row, base: IcecastConfig): Promise<{ config: IcecastConfig; rates: Record<string, number>; ctx: Ctx; stations: Row[] }> {
+  const { ctx, stations } = await context(inst.node_id)
+  const me = ctx.instances.find(i => i.id === inst.id)
+  if (me) me.active = base
+  const m = managedMounts({ ...inst, active: base }, ctx, stations)
+  const config = structuredClone(base)
+  config.mounts = [...base.mounts.filter(x => !m.mounts.some(y => y.mountName === x.mountName)), ...m.mounts]
+  config.relays = [...base.relays, ...m.relays]
+  // Caddy on the same machine forwards listeners; take their real address from X-Forwarded-For.
+  if (!config.listenSockets.some(s => s.id === 'orca-proxy')) {
+    config.listenSockets.push({ id: 'orca-proxy', type: 'virtual', port: 8000, clientAddress: '127.0.0.1', bindAddress: null, tls: 'disabled', shoutcastMount: null, shoutcastCompat: false, trustedProxies: [], onBehalfOf: null, soSndbuf: null, listenBacklog: null, roles: [], httpHeaders: [] })
+    for (const s of config.listenSockets) if (s.type === 'normal' && !s.trustedProxies.length) s.trustedProxies = ['orca-proxy']
+  }
+  return { config, rates: m.rates, ctx, stations }
+}
+
+export async function render(inst: Row, base: IcecastConfig): Promise<string> {
+  const { config, rates } = await fullConfig(inst, base)
+  const rc = renderContext(inst, !!base.security.tlsCertificateId)
+  return inst.engine === 'icecast-kh' ? renderKh(config, rc, rates) : renderIcecast(config, rc)
+}
+
+// Icecast compares a 32-character hex value as MD5. The list itself is stored encrypted; this file exists only on the node.
+const htpasswd = (pw: string) => createHash('md5').update(pw).digest('hex')
+
+const fileRef = (m: Row) => ({ id: m.id as string, sha256: m.sha256 as string, ext: (m.name.match(/\.[a-z0-9]{2,5}$/i)?.[0] ?? '').toLowerCase() })
+
+export async function desiredState(nodeId: string): Promise<DesiredState> {
+  const node = (await one('select * from nodes where id=$1', [nodeId]))!
+  const { ctx, stations } = await context(nodeId)
+  const media = await q('select * from media_files where station_id = any($1)', [stations.map(s => s.id)])
+  const out: DesiredState = { revision: node.desired_revision, maintenance: node.maintenance, instances: [], stations: [], webFiles: (await q('select * from media_files where station_id is null')).map(fileRef) }
+  for (const inst of ctx.instances) {
+    const active = inst.active as IcecastConfig
+    const files: Record<string, string> = { 'icecast.xml': await render(inst, active) }
+    if (active.paths.allowIp.length) files['allow-ip'] = active.paths.allowIp.join('\n') + '\n'
+    if (active.paths.denyIp.length) files['deny-ip'] = active.paths.denyIp.join('\n') + '\n'
+    if (active.security.tlsCertificateId) {
+      const c = await one('select * from certificates where id=$1', [active.security.tlsCertificateId])
+      if (c) { files['tls.crt'] = c.cert_pem; files['tls.key'] = decrypt(c.key_enc) }
+    }
+    const listIds = new Set([...active.authentication.roles, ...active.mounts.flatMap(m => m.roles), ...active.listenSockets.flatMap(s => s.roles)].map(r => r.options.userListId).filter(Boolean))
+    for (const id of listIds) {
+      const users = await q('select * from user_list_users where list_id=$1 order by username', [id])
+      files[`auth/${id}.htpasswd`] = users.map(u => `${u.username}:${htpasswd(decrypt(u.password_enc))}\n`).join('')
+    }
+    const publicMounts: DesiredState['instances'][0]['publicMounts'] = {}
+    for (const m of active.mounts) if (m.mountName) publicMounts[m.mountName] = { stationId: m.stationId, codec: null, bitrate: null }
+    for (const o of ctx.outputs.filter(o => o.instance_id === inst.id && o.enabled)) {
+      const p = o.profile_id ? ctx.profiles.get(o.profile_id)?.data : null
+      publicMounts[o.mount_name] = { stationId: o.station_id, codec: p?.codec ?? null, bitrate: p?.bitrateKbps ?? null }
+    }
+    out.instances.push({ id: inst.id, name: inst.name, engine: inst.engine, port: portOf(inst), adminUser: active.authentication.adminUser, adminPassword: active.authentication.adminPassword ?? '', files, publicMounts })
+  }
+  for (const st of stations) {
+    if (!st.active || !ctx.instances.length || (st.expires_at && st.expires_at < new Date())) continue
+    const sources = ctx.sources.filter(s => s.station_id === st.id && s.enabled)
+    const files = media.filter(m => m.station_id === st.id && m.kind === 'music').map(fileRef)
+    out.stations.push({
+      id: st.id, name: st.name, script: stationScript(st, ctx), media: files,
+      playlists: Object.fromEntries(sources.filter(s => s.data.kind === 'playlist').map(s => [s.id, (s.data.playlist?.fileIds ?? []).map((id: string) => files.find(x => x.id === id)).filter(Boolean).map((x: { id: string; ext: string }) => `${NODE_DATA}/stations/${st.id}/media/${x.id}${x.ext}`)])),
+      sources: Object.fromEntries(sources.filter(s => s.data.kind === 'push').map(s => [s.id, { instanceId: ctx.instances[0]!.id, mountName: s.data.mountName }])),
+      outputs: ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.profile_id).map(o => o.id),
+      forced: st.routing.overrides ?? [],
+    })
+  }
+  return out
+}
+
+export async function touchNode(nodeId: string): Promise<number> {
+  const r = await one('update nodes set desired_revision = desired_revision + 1 where id=$1 returning desired_revision', [nodeId])
+  wakeNode(nodeId)
+  return r?.desired_revision ?? 0
+}

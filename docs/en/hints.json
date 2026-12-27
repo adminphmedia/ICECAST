@@ -1,0 +1,721 @@
+{
+ "dashboard": {
+  "title": "Reading the dashboard",
+  "what": "The state of the whole system on one screen.",
+  "how": "Numbers refresh by themselves every five seconds. Warnings at the top tell you what needs attention.",
+  "steps": [
+   "Look at the warnings first.",
+   "Check how many stations play a backup.",
+   "Click a station or server to open its detail."
+  ],
+  "docSlug": "zaciname"
+ },
+ "dashboard-station": {
+  "title": "Reading the overview",
+  "what": "The state and audience of your station.",
+  "how": "On air means the main source is playing. Backup playing means the studio has no signal.",
+  "steps": [
+   "Check the state at the top.",
+   "If a backup plays, check the encoder and the internet in the studio.",
+   "See Audience for details."
+  ],
+  "docSlug": "pro-stanici"
+ },
+ "live": {
+  "title": "Live overview",
+  "what": "Streams running on the server right now.",
+  "how": "Data comes straight from Icecast every five seconds.",
+  "steps": [
+   "Find a mount by its name or station.",
+   "Click it to see details and listeners."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "listeners": {
+  "title": "Listeners",
+  "what": "Who is listening right now.",
+  "how": "Each row is one connection. Countries appear only when the server has a country database.",
+  "steps": [
+   "Filter by stream or country.",
+   "You can disconnect a listener or move them to another stream.",
+   "To block someone for good, use their IP address in the server security settings."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mounts": {
+  "title": "Mountpoints",
+  "what": "Addresses of streams on the Icecast servers.",
+  "how": "The system creates station mounts by itself and you edit them at the station. You can add others by hand.",
+  "steps": [
+   "Click Add mount.",
+   "Enter an address that starts with a slash.",
+   "Save it and apply the changes."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-basic": {
+  "title": "Mount basics",
+  "what": "Address, source password and listener limit.",
+  "how": "The encoder connects to the mount address with this password. Without its own password, the shared server password applies.",
+  "steps": [
+   "Enter an address, for example /event.mp3.",
+   "Set its own source password.",
+   "Limit the number of listeners if needed."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-stream": {
+  "title": "Stream description",
+  "what": "Name, description, genre and listing.",
+  "how": "Players and public directories show these details. What you leave empty is taken from the encoder.",
+  "steps": [
+   "Fill in the name and genre.",
+   "Decide whether to list the stream in public directories."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-fallback": {
+  "title": "Fallback mount",
+  "what": "Where listeners go when the source fails.",
+  "how": "Icecast moves them without breaking the connection. Both streams must have the same format. For stations, use backup sources instead.",
+  "steps": [
+   "Choose a mount or file in the same format.",
+   "Turn on the return after the source recovers.",
+   "Disconnect the source and listen to the result."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-recording": {
+  "title": "Recording to a file",
+  "what": "Saving the incoming audio on the server.",
+  "how": "Everything the source sends is recorded. The name may contain a date, for example %F.",
+  "steps": [
+   "Enter the file name.",
+   "Limit the size or length so that the disk does not fill up.",
+   "Find the recordings in Files."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-advanced": {
+  "title": "Advanced mount options",
+  "what": "Buffers, intro and character encoding.",
+  "how": "A larger burst starts playback sooner but adds delay. The defaults are usually fine.",
+  "steps": [
+   "Change one value at a time.",
+   "Fix broken accents in titles with the UTF-8 encoding.",
+   "The intro must have the same format as the stream."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-access": {
+  "title": "Who may listen",
+  "what": "Limiting access to the stream.",
+  "how": "Rules are tried from the top and the first match applies. With a user list, the system refuses anonymous listeners by itself.",
+  "steps": [
+   "Create a listener list.",
+   "Add a role and choose the list.",
+   "Apply the changes and try the stream in a private window."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "relays": {
+  "title": "Relays",
+  "what": "Taking a stream from another Icecast.",
+  "how": "The server fetches the stream once and shares it with its listeners.",
+  "steps": [
+   "Enter the local address.",
+   "Add the source address and, if you like, others as backups.",
+   "Set rarely used streams to On demand."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "master": {
+  "title": "Master server",
+  "what": "Taking over all streams of one server.",
+  "how": "The list of public mounts refreshes at the set interval.",
+  "steps": [
+   "Enter the address and port of the master server.",
+   "Fill in its relay user and password.",
+   "Choose an interval between 15 and 3600 seconds."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "limits": {
+  "title": "Server limits",
+  "what": "The highest number of connections and buffer sizes.",
+  "how": "Limits protect the server from overload. Once reached, new connections are refused.",
+  "steps": [
+   "Work out the bandwidth: listeners × bitrate.",
+   "Set the client limit slightly above the expected peak.",
+   "Raise the source limit when you add stations."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "listen-sockets": {
+  "title": "Ports",
+  "what": "Where the server accepts connections.",
+  "how": "The basic port is 8000. The system detects a port in use beforehand and keeps the original settings running.",
+  "steps": [
+   "Add a port number.",
+   "Choose TLS if needed.",
+   "Open the port in the firewall and apply the changes."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "tls": {
+  "title": "TLS encryption",
+  "what": "A certificate for direct connections to Icecast.",
+  "how": "For listeners at the address without a port, the server provides HTTPS by itself. This is mainly for encrypted encoders.",
+  "steps": [
+   "Upload the certificate and key.",
+   "Choose it in this section.",
+   "Turn on TLS at the port."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "authentication": {
+  "title": "Server passwords",
+  "what": "Shared passwords for sources, relays and the administrator.",
+  "how": "The passwords were generated at random during installation. Stations have their own passwords at their sources.",
+  "steps": [
+   "Change passwords only if you suspect a leak.",
+   "Then update manual sources and relays.",
+   "Apply the changes."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "roles": {
+  "title": "Roles and permissions",
+  "what": "Detailed rules of who may do what on the server.",
+  "how": "Roles are tried from the top and the first match applies.",
+  "steps": [
+   "Put stricter roles higher.",
+   "Choose how to verify the user.",
+   "Allow only the methods needed.",
+   "Test access in a private window."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "user-lists": {
+  "title": "Listener lists",
+  "what": "Names and passwords for private streams.",
+  "how": "One list can serve several mounts. Passwords cannot be shown again.",
+  "steps": [
+   "Create a list.",
+   "Add users.",
+   "Choose the list under Access at the mount."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "directories": {
+  "title": "Public directories",
+  "what": "Listing streams among radio stations.",
+  "how": "The server regularly reports streams that have the Public option turned on.",
+  "steps": [
+   "Fill in the public hostname of the server.",
+   "Give the stream a name and genre.",
+   "Add a directory and apply the changes."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "http-headers": {
+  "title": "HTTP headers",
+  "what": "Details added to every answer of the server.",
+  "how": "Most often they allow a script on another website to read the stream (CORS).",
+  "steps": [
+   "Add a header of the type CORS.",
+   "Enter the allowed website address.",
+   "Apply the changes."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "aliases": {
+  "title": "Paths and aliases",
+  "what": "More addresses for the same stream.",
+  "how": "Useful when a name changes and old links should still work.",
+  "steps": [
+   "Enter the old address.",
+   "Enter the mount it should lead to.",
+   "Apply the changes and open the old address."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "ip-access": {
+  "title": "Allowed and blocked addresses",
+  "what": "Limits by IP address for the whole server.",
+  "how": "With a list of allowed addresses nobody else can connect, not even encoders.",
+  "steps": [
+   "Add the problem address to the blocked ones.",
+   "Leave the allowed list empty unless the server is private.",
+   "Apply the changes."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "logging": {
+  "title": "Log settings",
+  "what": "What the server writes down and in how much detail.",
+  "how": "The Information level is enough for everyday use. Debug fills the disk fast.",
+  "steps": [
+   "Keep the Information level.",
+   "Turn on Debug only while looking for a problem.",
+   "Turn it off again afterwards."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "logs": {
+  "title": "Reading logs",
+  "what": "Records of errors, connections and songs.",
+  "how": "The error log shows source problems, the access log shows finished connections.",
+  "steps": [
+   "Choose the kind of log.",
+   "Search for a mount name or IP address.",
+   "Insert a mark before a test to find the place easily."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "events": {
+  "title": "Server events",
+  "what": "Reactions to a source connecting, a song change and more.",
+  "how": "The server can call a web address or write a message to the log.",
+  "steps": [
+   "Choose an event.",
+   "Choose the type of reaction.",
+   "Enter the address or text and apply the changes."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "config-apply": {
+  "title": "Applying changes",
+  "what": "Sending the draft to the running Icecast.",
+  "how": "The settings are checked first and loaded without disconnecting listeners. If something is wrong, the original ones stay.",
+  "steps": [
+   "Click Show changes.",
+   "Check the difference and add a note.",
+   "Click Apply."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "config-history": {
+  "title": "Configuration history",
+  "what": "All versions of the settings that were applied.",
+  "how": "Restoring loads an older version into the draft. Only Apply affects the broadcast.",
+  "steps": [
+   "Choose a version and look at it.",
+   "Click Restore.",
+   "Check the difference and click Apply."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "files": {
+  "title": "Files and certificates",
+  "what": "Intros, fallback audio, recordings and certificates.",
+  "how": "Files are for manual mounts. Upload station music at the station.",
+  "steps": [
+   "Upload a file in the same format as the stream.",
+   "Choose it at the mount as an intro or fallback.",
+   "A file in use cannot be deleted."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "general": {
+  "title": "General details",
+  "what": "Public name, location and contact of the server.",
+  "how": "The hostname is used in links and directories.",
+  "steps": [
+   "Enter the domain of the server, not localhost.",
+   "Fill in the location and administrator e-mail, they are public.",
+   "Apply the changes."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "nodes": {
+  "title": "Broadcasting servers",
+  "what": "The computers that run the broadcast.",
+  "how": "Each runs an agent that takes its settings from here. It keeps broadcasting when the administration is down.",
+  "steps": [
+   "Click Add node.",
+   "Run the command shown on the new server within an hour.",
+   "Wait for the state Online."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "instances": {
+  "title": "Icecast instances",
+  "what": "The individual running Icecast servers.",
+  "how": "One per node is usually enough. A restart disconnects listeners, reloading the settings does not.",
+  "steps": [
+   "Choose a node and enter a name.",
+   "Choose Icecast 2.5, and KH only if you need it.",
+   "Set a free port."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "stations": {
+  "title": "Radio stations",
+  "what": "All radios and their state.",
+  "how": "Each station has sources, a backup order, outputs and its own access for the radio.",
+  "steps": [
+   "Click New station.",
+   "Add a source and an output.",
+   "Create a user for the radio."
+  ],
+  "docSlug": "prvni-stanice"
+ },
+ "station-setup": {
+  "title": "Station setup",
+  "what": "Station details and the path from source to listener.",
+  "how": "Changes deploy by themselves, usually within half a minute. The state is at the top.",
+  "steps": [
+   "Enter the name and short name.",
+   "Add a main and a backup source.",
+   "Add an output.",
+   "Wait for Deployed and listen to the stream."
+  ],
+  "docSlug": "prvni-stanice"
+ },
+ "sources": {
+  "title": "Audio sources",
+  "what": "Where a station takes its audio from.",
+  "how": "A source can be a studio encoder, a stream address, a playlist or another station.",
+  "steps": [
+   "Add a source and choose its kind.",
+   "For a studio, copy the password right away.",
+   "Set up silence detection.",
+   "Add at least one backup."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "routing": {
+  "title": "Audio routing",
+  "what": "Which source plays on which output.",
+  "how": "The first source in the order that has a signal is on air. A manual choice takes priority until you cancel it or it expires.",
+  "steps": [
+   "Set the order of sources for each output.",
+   "To switch by hand, click a source and choose how long it lasts.",
+   "Return to normal with Automatic."
+  ],
+  "docSlug": "zalozni-zdroje"
+ },
+ "encoders": {
+  "title": "Outputs and formats",
+  "what": "The formats a station broadcasts in.",
+  "how": "Each output has its own format and address. A change briefly disconnects listeners and players reconnect.",
+  "steps": [
+   "Add an output and choose a profile.",
+   "Enter an address, for example /radio.mp3.",
+   "Start with MP3 128 kb/s.",
+   "Make changes outside peak hours."
+  ],
+  "docSlug": "vystupy-a-formaty"
+ },
+ "processing": {
+  "title": "Audio processing",
+  "what": "Loudness, colour of the sound and protection against distortion.",
+  "how": "It applies to all outputs that convert the format. Saving briefly disconnects listeners.",
+  "steps": [
+   "Turn on loudness at −16 LUFS.",
+   "Keep the limiter on.",
+   "Add one step at a time and listen."
+  ],
+  "docSlug": "zpracovani-zvuku"
+ },
+ "media": {
+  "title": "Music and files",
+  "what": "Audio files stored on the server.",
+  "how": "Playlist sources use them, mainly as emergency music. They play even without internet in the studio.",
+  "steps": [
+   "Upload audio files.",
+   "Add a Playlist source.",
+   "Choose the files and put the source last in the order."
+  ],
+  "docSlug": "zalozni-zdroje"
+ },
+ "metadata": {
+  "title": "Song titles",
+  "what": "What listeners see as now playing.",
+  "how": "Titles come from the encoder, from the playout software through the API, or from you.",
+  "steps": [
+   "Turn on sending titles in the encoder.",
+   "Set a replacement text for times without a title.",
+   "Create an API key for the playout software."
+  ],
+  "docSlug": "metadata-a-prehravace"
+ },
+ "players": {
+  "title": "Players",
+  "what": "A ready-made player page and code for websites.",
+  "how": "It takes the colour and logo from the station. The address also works on its own.",
+  "steps": [
+   "Set the colour and logo of the station.",
+   "Copy the embed code.",
+   "Put it on the website and try it on a phone."
+  ],
+  "docSlug": "metadata-a-prehravace"
+ },
+ "inspector": {
+  "title": "Stream Inspector",
+  "what": "Checking any stream on the internet.",
+  "how": "The server connects to the address and measures the format, loudness and response time. It refuses internal addresses.",
+  "steps": [
+   "Paste the stream address.",
+   "Wait for the result.",
+   "Go through the problems found."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "customers": {
+  "title": "Customers",
+  "what": "Companies and their stations.",
+  "how": "A customer can have several stations, and its users see only those.",
+  "steps": [
+   "Add a customer and contact.",
+   "Assign stations.",
+   "Create a user with the role Customer."
+  ],
+  "docSlug": "uzivatele"
+ },
+ "api-keys": {
+  "title": "API keys",
+  "what": "Access for programs.",
+  "how": "A key has its own permissions and stations. It is shown only once.",
+  "steps": [
+   "Create a key and name it after the program.",
+   "Choose only the permissions and stations it needs.",
+   "Set an end date.",
+   "Copy the key right away."
+  ],
+  "docSlug": "uzivatele"
+ },
+ "domains": {
+  "title": "Own domains",
+  "what": "The address of the radio instead of the server.",
+  "how": "The HTTPS certificate is issued by itself on the first visit.",
+  "steps": [
+   "Point the DNS of the domain to the server.",
+   "Add the domain to the station.",
+   "Click Verify."
+  ],
+  "docSlug": "metadata-a-prehravace"
+ },
+ "users": {
+  "title": "Users",
+  "what": "Who can sign in and what they see.",
+  "how": "The role sets the permissions. Station and Customer see only their stations and cannot change settings.",
+  "steps": [
+   "Add a user and choose a role.",
+   "Assign stations.",
+   "Hand over the temporary password safely."
+  ],
+  "docSlug": "uzivatele"
+ },
+ "station-overview": {
+  "title": "Audience overview",
+  "what": "A summary for the chosen period.",
+  "how": "A session is counted after it ends, so today’s numbers grow during the day.",
+  "steps": [
+   "Choose a period.",
+   "Compare the average and the peak.",
+   "Click the chart to see the exact value."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-listeners": {
+  "title": "Who is listening",
+  "what": "Countries, players and listening times.",
+  "how": "Unique listeners are an estimate from the IP address and player.",
+  "steps": [
+   "Choose a breakdown, for example by hour.",
+   "Find the strongest part of the day.",
+   "Download the data as CSV."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-tracks": {
+  "title": "Played songs",
+  "what": "What played and how many people listened.",
+  "how": "The list is made from the titles the studio sends.",
+  "steps": [
+   "Choose a period.",
+   "Switch between the history and the most played.",
+   "If titles are missing, turn them on in the encoder."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-export": {
+  "title": "Data export",
+  "what": "Downloading statistics for a spreadsheet.",
+  "how": "The CSV file uses UTF-8 and semicolons.",
+  "steps": [
+   "Choose the period and kind of data.",
+   "Click Download CSV.",
+   "Open the file in a spreadsheet program."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-connection": {
+  "title": "Connecting the studio",
+  "what": "Details for your encoder.",
+  "how": "Enter them in BUTT or another encoder. You get the password from the administrator.",
+  "steps": [
+   "Copy the address, port and mountpoint.",
+   "Set the server type to Icecast.",
+   "Start broadcasting and check the state on the overview."
+  ],
+  "docSlug": "pro-stanici"
+ },
+ "account": {
+  "title": "My account",
+  "what": "Password, language and two-step verification.",
+  "how": "Two-step verification protects the account even if the password leaks.",
+  "steps": [
+   "Turn on two-step verification.",
+   "Scan the code with an app on your phone.",
+   "Save the recovery codes."
+  ],
+  "docSlug": "pro-stanici"
+ },
+ "audit": {
+  "title": "Audit",
+  "what": "Who changed what and when.",
+  "how": "Every change of settings is recorded with the IP address. Records cannot be edited.",
+  "steps": [
+   "Filter by user or action.",
+   "Open a record to see the details."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "security": {
+  "title": "Security",
+  "what": "Users, verification and access protection.",
+  "how": "Two-step verification for administrators and limiting access to known IP addresses help the most.",
+  "steps": [
+   "Require two-step verification for administrators.",
+   "Limit administrators to your addresses.",
+   "Delete unused accounts and keys."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "settings": {
+  "title": "System settings",
+  "what": "Data retention, time zone and backups.",
+  "how": "Backups are on the same server, so download them elsewhere too.",
+  "steps": [
+   "Check how long IP addresses are kept.",
+   "Set the time and number of backups.",
+   "Keep a backup and the .env file outside the server."
+  ],
+  "docSlug": "zalohy"
+ },
+ "monitoring": {
+  "title": "Monitoring Center",
+  "what": "Watching the signal of all stations.",
+  "how": "This module is coming soon. Silence detection at sources already works, set it up in Audio sources.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "incidents": {
+  "title": "Incidents",
+  "what": "Failures, their handling and notifications.",
+  "how": "This module is coming soon. For now you find outages and switches in the activity on the dashboard.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "archive": {
+  "title": "Broadcast archive",
+  "what": "A recording of the broadcast programme.",
+  "how": "This module is coming soon. A manually added mount can already record to a file.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "audience": {
+  "title": "Audience Intelligence",
+  "what": "A detailed analysis of listening.",
+  "how": "This module is coming soon. Basic statistics, breakdowns and exports are already at the station.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "reports": {
+  "title": "Reports",
+  "what": "Regular summaries by e-mail and as PDF.",
+  "how": "This module is coming soon. For now you can download data as CSV at the station.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "automation": {
+  "title": "Automation",
+  "what": "Rules that react to events.",
+  "how": "This module is coming soon. Switching to a backup during an outage already works by itself.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "billing": {
+  "title": "Billing",
+  "what": "Services, prices and invoices of customers.",
+  "how": "This module is coming soon. You can already fill in the billing details of customers.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "ads": {
+  "title": "Advertising",
+  "what": "Campaigns and spots in the broadcast.",
+  "how": "This module is coming soon. There is nothing to set up yet.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "intelligence": {
+  "title": "Intelligence",
+  "what": "Analyses and recommendations from station data.",
+  "how": "This module is coming soon. Recommendations will only read data and will not touch the broadcast by themselves.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "autodj": {
+  "title": "AutoDJ",
+  "what": "Automatic playback according to a schedule.",
+  "how": "This module is coming soon. A playlist as a source already works.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "dab": {
+  "title": "DAB+ broadcast",
+  "what": "A connection to the digital radio system.",
+  "how": "This module is coming soon. It will be kept separate, so a failure of internet broadcasting will not affect DAB+.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "failover": {
+  "title": "Failover",
+  "what": "Another server taking over the broadcast.",
+  "how": "This module is coming soon. Backup sources of a station already work, set them up in routing.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "digital-twin": {
+  "title": "Digital Twin",
+  "what": "A map of the whole broadcast path.",
+  "how": "This module is coming soon. For now the dashboard shows the state of stations and servers.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "observatory": {
+  "title": "Radio Observatory",
+  "what": "Comparing radios on the market.",
+  "how": "This module is coming soon. You can already check a single stream in the Stream Inspector.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "quality": {
+  "title": "Quality Score",
+  "what": "One number for availability, audio and data.",
+  "how": "This module is coming soon. You already see availability in the station statistics.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "economics": {
+  "title": "Costs and revenue",
+  "what": "What each station costs and earns.",
+  "how": "This module is coming soon. You already see transferred data in the statistics.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ }
+}

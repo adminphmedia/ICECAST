@@ -1,0 +1,26 @@
+function required(name: string): string {
+  const v = process.env[name]
+  if (!v) throw new Error(`Missing environment variable ${name}`)
+  return v
+}
+
+export const env = {
+  databaseUrl: required('DATABASE_URL'),
+  /** 32+ random characters. Encrypts stored passwords; losing it means losing them. */
+  masterKey: required('ORCA_MASTER_KEY'),
+  /** Token of the node running on the same machine. Optional: further nodes enrol with a code. */
+  localNodeToken: process.env.ORCA_LOCAL_NODE_TOKEN ?? '',
+  /** One-time token for the first-run setup page. */
+  setupToken: process.env.ORCA_SETUP_TOKEN ?? '',
+  corsOrigins: (process.env.CORS_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean),
+  publicUrl: (process.env.PUBLIC_URL ?? 'http://localhost:8080').replace(/\/$/, ''),
+  port: Number(process.env.PORT ?? 8080),
+  host: process.env.HOST ?? '0.0.0.0',
+  dataDir: process.env.ORCA_DATA_DIR ?? '/data',
+  trustProxy: process.env.TRUST_PROXY === '1',
+  smtpUrl: process.env.SMTP_URL ?? '',
+  mailFrom: process.env.MAIL_FROM ?? '',
+  /** Public name of this server, for example stream.example.org. */
+  publicHost: process.env.ORCA_DOMAIN ?? '',
+}
+if (env.masterKey.length < 32) throw new Error('ORCA_MASTER_KEY must have at least 32 characters')

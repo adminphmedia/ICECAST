@@ -1,0 +1,721 @@
+{
+ "dashboard": {
+  "title": "Jak číst dashboard",
+  "what": "Stav celého systému na jedné obrazovce.",
+  "how": "Čísla se obnovují sama každých pět sekund. Upozornění nahoře říkají, co potřebuje zásah.",
+  "steps": [
+   "Nejdřív se podívej na upozornění.",
+   "Zkontroluj, kolik stanic hraje zálohu.",
+   "Klikni na stanici nebo server a otevře se detail."
+  ],
+  "docSlug": "zaciname"
+ },
+ "dashboard-station": {
+  "title": "Jak číst přehled",
+  "what": "Stav a poslech tvé stanice.",
+  "how": "Ve vysílání znamená, že hraje hlavní zdroj. Hraje záloha znamená, že studio nemá signál.",
+  "steps": [
+   "Zkontroluj stav nahoře.",
+   "Při záloze ověř enkodér a internet ve studiu.",
+   "Podrobnosti najdeš v Poslechovosti."
+  ],
+  "docSlug": "pro-stanici"
+ },
+ "live": {
+  "title": "Živý přehled",
+  "what": "Streamy, které právě běží na serveru.",
+  "how": "Data přicházejí přímo z Icecastu každých pět sekund.",
+  "steps": [
+   "Najdi mount podle názvu nebo stanice.",
+   "Klikni na něj a otevře se detail s posluchači."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "listeners": {
+  "title": "Posluchači",
+  "what": "Kdo právě poslouchá.",
+  "how": "Každý řádek je jedno připojení. Země je vidět, jen když je na serveru databáze zemí.",
+  "steps": [
+   "Vyfiltruj stream nebo zemi.",
+   "Posluchače můžeš odpojit nebo přesunout na jiný stream.",
+   "Trvale ho zablokuješ přes IP adresu v Zabezpečení serveru."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mounts": {
+  "title": "Mountpointy",
+  "what": "Adresy streamů na serverech Icecast.",
+  "how": "Mounty stanic vytváří systém sám a upravuješ je u stanice. Ostatní můžeš přidat ručně.",
+  "steps": [
+   "Klikni na Přidat mount.",
+   "Vyplň adresu, která začíná lomítkem.",
+   "Ulož ji a použij změny."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-basic": {
+  "title": "Základní údaje mountu",
+  "what": "Adresa, heslo zdroje a největší počet posluchačů.",
+  "how": "Enkodér se připojí na adresu mountu s tímto heslem. Bez vlastního hesla platí společné heslo serveru.",
+  "steps": [
+   "Zadej adresu, například /akce.mp3.",
+   "Nastav vlastní heslo zdroje.",
+   "Podle potřeby omez počet posluchačů."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-stream": {
+  "title": "Popis streamu",
+  "what": "Název, popis, žánr a zveřejnění.",
+  "how": "Údaje uvidí přehrávače a veřejné adresáře. Co nevyplníš, převezme se z enkodéru.",
+  "steps": [
+   "Vyplň název a žánr.",
+   "Rozhodni, zda má být stream ve veřejných adresářích."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-fallback": {
+  "title": "Záložní mount",
+  "what": "Kam posluchači přejdou, když zdroj vypadne.",
+  "how": "Icecast je přepojí bez přerušení spojení. Oba streamy musí mít stejný formát. U stanic použij raději záložní zdroje.",
+  "steps": [
+   "Vyber mount nebo soubor se stejným formátem.",
+   "Zapni návrat, až se zdroj obnoví.",
+   "Odpoj zdroj a poslechni si výsledek."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-recording": {
+  "title": "Nahrávání do souboru",
+  "what": "Ukládání příchozího zvuku na server.",
+  "how": "Nahrává se vše, co zdroj pošle. Název může obsahovat datum, například %F.",
+  "steps": [
+   "Zadej název souboru.",
+   "Omez velikost nebo délku, aby se nezaplnil disk.",
+   "Nahrávky najdeš v Souborech."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-advanced": {
+  "title": "Pokročilé volby mountu",
+  "what": "Vyrovnávací paměť, znělka a kódování znaků.",
+  "how": "Větší burst zrychlí začátek přehrávání, ale zvětší zpoždění. Výchozí hodnoty většinou stačí.",
+  "steps": [
+   "Měň vždy jen jednu hodnotu.",
+   "Špatnou diakritiku v názvech oprav kódováním UTF-8.",
+   "Znělka musí mít stejný formát jako stream."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "mount-access": {
+  "title": "Kdo smí poslouchat",
+  "what": "Omezení přístupu ke streamu.",
+  "how": "Pravidla se zkoušejí odshora a použije se první vhodné. Se seznamem uživatelů systém anonymní posluchače odmítne sám.",
+  "steps": [
+   "Založ seznam posluchačů.",
+   "Přidej roli a vyber ten seznam.",
+   "Použij změny a vyzkoušej stream v anonymním okně."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "relays": {
+  "title": "Relaye",
+  "what": "Převzetí streamu z jiného Icecastu.",
+  "how": "Server stáhne stream jednou a rozdělí ho svým posluchačům.",
+  "steps": [
+   "Zadej místní adresu.",
+   "Přidej zdrojovou adresu a případně další jako zálohu.",
+   "Málo poslouchaný stream nastav Na vyžádání."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "master": {
+  "title": "Hlavní server",
+  "what": "Převzetí všech streamů z jednoho serveru.",
+  "how": "Seznam veřejných mountů se obnovuje v nastaveném intervalu.",
+  "steps": [
+   "Zadej adresu a port hlavního serveru.",
+   "Vyplň jeho jméno a heslo pro relay.",
+   "Zvol interval od 15 do 3600 sekund."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "limits": {
+  "title": "Limity serveru",
+  "what": "Největší počet spojení a velikost pamětí.",
+  "how": "Limity chrání server před přetížením. Po dosažení limitu server nová spojení odmítne.",
+  "steps": [
+   "Spočítej linku: posluchači × datový tok.",
+   "Limit klientů nastav trochu nad očekávané maximum.",
+   "Limit zdrojů zvyš, když přidáváš stanice."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "listen-sockets": {
+  "title": "Porty",
+  "what": "Kde server přijímá spojení.",
+  "how": "Základní je port 8000. Obsazený port systém pozná předem a nechá běžet původní nastavení.",
+  "steps": [
+   "Přidej číslo portu.",
+   "Podle potřeby zvol TLS.",
+   "Otevři port ve firewallu a použij změny."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "tls": {
+  "title": "Šifrování TLS",
+  "what": "Certifikát pro přímé spojení s Icecastem.",
+  "how": "Posluchačům na adrese bez portu zajišťuje HTTPS server sám. Tady jde hlavně o šifrované enkodéry.",
+  "steps": [
+   "Nahraj certifikát a klíč.",
+   "Vyber ho v této části.",
+   "U portu zapni TLS."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "authentication": {
+  "title": "Hesla serveru",
+  "what": "Společné heslo zdrojů, relayů a správce.",
+  "how": "Hesla vznikla náhodně při instalaci. Stanice mají vlastní hesla u svých zdrojů.",
+  "steps": [
+   "Hesla měň jen při podezření na únik.",
+   "Po změně uprav ruční zdroje a relaye.",
+   "Použij změny."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "roles": {
+  "title": "Role a oprávnění",
+  "what": "Podrobná pravidla, kdo co smí na serveru.",
+  "how": "Role se zkoušejí odshora a platí první, která odpovídá.",
+  "steps": [
+   "Přísnější role dej nahoru.",
+   "Vyber způsob ověření.",
+   "Povol jen potřebné metody.",
+   "Otestuj přístup v anonymním okně."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "user-lists": {
+  "title": "Seznamy posluchačů",
+  "what": "Jména a hesla pro uzavřené streamy.",
+  "how": "Jeden seznam můžeš použít u více mountů. Hesla nejdou zpětně zobrazit.",
+  "steps": [
+   "Založ seznam.",
+   "Přidej uživatele.",
+   "Vyber seznam v části Přístup u mountu."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "directories": {
+  "title": "Veřejné adresáře",
+  "what": "Zápis streamů do seznamů rádií.",
+  "how": "Server pravidelně hlásí streamy, které mají zapnutou volbu Veřejný.",
+  "steps": [
+   "Vyplň veřejný hostname serveru.",
+   "U streamu vyplň název a žánr.",
+   "Přidej adresář a použij změny."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "http-headers": {
+  "title": "HTTP hlavičky",
+  "what": "Údaje připojené ke každé odpovědi serveru.",
+  "how": "Nejčastěji slouží k povolení čtení streamu skriptem z jiného webu (CORS).",
+  "steps": [
+   "Přidej hlavičku typu CORS.",
+   "Zadej povolenou adresu webu.",
+   "Použij změny."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "aliases": {
+  "title": "Cesty a aliasy",
+  "what": "Další adresy pro stejný stream.",
+  "how": "Hodí se, když se změní název a staré odkazy mají fungovat dál.",
+  "steps": [
+   "Zadej starou adresu.",
+   "Zadej mount, na který má vést.",
+   "Použij změny a otevři starou adresu."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "ip-access": {
+  "title": "Povolené a zakázané adresy",
+  "what": "Omezení podle IP adresy pro celý server.",
+  "how": "Se seznamem povolených adres se nepřipojí nikdo jiný, ani enkodéry.",
+  "steps": [
+   "Do zakázaných přidej problémovou adresu.",
+   "Povolené nech prázdné, pokud server není soukromý.",
+   "Použij změny."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "logging": {
+  "title": "Nastavení logů",
+  "what": "Co a jak podrobně si server zapisuje.",
+  "how": "Úroveň Informace stačí na běžný provoz. Ladění rychle plní disk.",
+  "steps": [
+   "Nech úroveň Informace.",
+   "Ladění zapni jen při hledání chyby.",
+   "Potom ho zase vypni."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "logs": {
+  "title": "Čtení logů",
+  "what": "Zápisy o chybách, spojeních a skladbách.",
+  "how": "Chybový log ukazuje problémy zdrojů, přístupový ukončená spojení.",
+  "steps": [
+   "Vyber druh logu.",
+   "Hledej podle názvu mountu nebo IP adresy.",
+   "Před zkouškou vlož značku, ať zápis snadno najdeš."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "events": {
+  "title": "Události serveru",
+  "what": "Reakce na připojení zdroje, změnu skladby a další.",
+  "how": "Server může zavolat webovou adresu nebo zapsat zprávu do logu.",
+  "steps": [
+   "Vyber událost.",
+   "Zvol typ reakce.",
+   "Zadej adresu nebo text a použij změny."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "config-apply": {
+  "title": "Použití změn",
+  "what": "Odeslání konceptu do běžícího Icecastu.",
+  "how": "Nastavení se nejdřív ověří a načte se bez odpojení posluchačů. Při chybě zůstane původní.",
+  "steps": [
+   "Klikni na Zobrazit změny.",
+   "Zkontroluj rozdíl a připiš poznámku.",
+   "Klikni na Použít."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "config-history": {
+  "title": "Historie konfigurace",
+  "what": "Všechny použité verze nastavení.",
+  "how": "Obnovení nahraje starší verzi do konceptu. Vysílání ovlivní až Použít.",
+  "steps": [
+   "Vyber verzi a prohlédni si ji.",
+   "Klikni na Obnovit.",
+   "Zkontroluj rozdíl a klikni na Použít."
+  ],
+  "docSlug": "zmeny-a-logy"
+ },
+ "files": {
+  "title": "Soubory a certifikáty",
+  "what": "Znělky, záložní zvuk, nahrávky a certifikáty.",
+  "how": "Soubory slouží ručním mountům. Hudbu stanic nahrávej přímo u stanice.",
+  "steps": [
+   "Nahraj soubor ve stejném formátu, jako má stream.",
+   "Vyber ho u mountu jako znělku nebo zálohu.",
+   "Použitý soubor nejde smazat."
+  ],
+  "docSlug": "mounty-a-posluchaci"
+ },
+ "general": {
+  "title": "Obecné údaje",
+  "what": "Veřejné jméno, umístění a kontakt serveru.",
+  "how": "Hostname se používá v odkazech a adresářích.",
+  "steps": [
+   "Zadej doménu serveru, ne localhost.",
+   "Vyplň umístění a e-mail správce, jsou veřejné.",
+   "Použij změny."
+  ],
+  "docSlug": "nastaveni-icecastu"
+ },
+ "nodes": {
+  "title": "Vysílací servery",
+  "what": "Počítače, na kterých běží vysílání.",
+  "how": "Na každém běží agent, který si bere nastavení odsud. Při výpadku administrace vysílá dál.",
+  "steps": [
+   "Klikni na Přidat uzel.",
+   "Spusť zobrazený příkaz na novém serveru do hodiny.",
+   "Počkej na stav Online."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "instances": {
+  "title": "Instance Icecastu",
+  "what": "Jednotlivé běžící servery Icecast.",
+  "how": "Většinou stačí jedna na uzel. Restart odpojí posluchače, načtení nastavení ne.",
+  "steps": [
+   "Vyber uzel a zadej název.",
+   "Zvol Icecast 2.5, KH jen když ho potřebuješ.",
+   "Nastav volný port."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "stations": {
+  "title": "Rozhlasové stanice",
+  "what": "Seznam všech rádií a jejich stav.",
+  "how": "Každá stanice má zdroje, pořadí záloh, výstupy a vlastní přístup pro rádio.",
+  "steps": [
+   "Klikni na Nová stanice.",
+   "Přidej zdroj a výstup.",
+   "Založ uživatele pro rádio."
+  ],
+  "docSlug": "prvni-stanice"
+ },
+ "station-setup": {
+  "title": "Nastavení stanice",
+  "what": "Údaje stanice a cesta od zdroje k posluchači.",
+  "how": "Změny se nasadí samy, obvykle do půl minuty. Stav vidíš nahoře.",
+  "steps": [
+   "Vyplň název a krátký název.",
+   "Přidej hlavní a záložní zdroj.",
+   "Přidej výstup.",
+   "Počkej na stav Nasazeno a poslechni si stream."
+  ],
+  "docSlug": "prvni-stanice"
+ },
+ "sources": {
+  "title": "Audio zdroje",
+  "what": "Odkud stanice bere zvuk.",
+  "how": "Zdroj může být enkodér ze studia, adresa streamu, seznam skladeb nebo jiná stanice.",
+  "steps": [
+   "Přidej zdroj a vyber jeho druh.",
+   "U studia si hned zkopíruj heslo.",
+   "Nastav hlídání ticha.",
+   "Přidej aspoň jednu zálohu."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "routing": {
+  "title": "Směrování zvuku",
+  "what": "Který zdroj hraje na kterém výstupu.",
+  "how": "Hraje první zdroj v pořadí, který má signál. Ruční volba má přednost, dokud ji nezrušíš nebo nevyprší.",
+  "steps": [
+   "Nastav pořadí zdrojů pro každý výstup.",
+   "Pro ruční přepnutí klikni na zdroj a vyber, dokdy platí.",
+   "Zpět se vrátíš tlačítkem Automaticky."
+  ],
+  "docSlug": "zalozni-zdroje"
+ },
+ "encoders": {
+  "title": "Výstupy a formáty",
+  "what": "V jakých formátech stanice vysílá.",
+  "how": "Každý výstup má svůj formát a adresu. Změna posluchače krátce odpojí a přehrávače se připojí znovu.",
+  "steps": [
+   "Přidej výstup a vyber profil.",
+   "Zadej adresu, například /radio.mp3.",
+   "Začni s MP3 128 kb/s.",
+   "Změny dělej mimo hlavní vysílací čas."
+  ],
+  "docSlug": "vystupy-a-formaty"
+ },
+ "processing": {
+  "title": "Zpracování zvuku",
+  "what": "Hlasitost, barva zvuku a ochrana před zkreslením.",
+  "how": "Platí pro všechny výstupy s převodem formátu. Uložení posluchače krátce odpojí.",
+  "steps": [
+   "Zapni srovnání hlasitosti na −16 LUFS.",
+   "Limiter nech zapnutý.",
+   "Přidávej po jedné úpravě a poslouchej."
+  ],
+  "docSlug": "zpracovani-zvuku"
+ },
+ "media": {
+  "title": "Hudba a soubory",
+  "what": "Zvukové soubory uložené na serveru.",
+  "how": "Používají je zdroje typu Seznam skladeb, hlavně jako nouzová hudba. Hrají i bez internetu ve studiu.",
+  "steps": [
+   "Nahraj zvukové soubory.",
+   "Přidej zdroj Seznam skladeb.",
+   "Vyber soubory a dej zdroj na konec pořadí."
+  ],
+  "docSlug": "zalozni-zdroje"
+ },
+ "metadata": {
+  "title": "Názvy skladeb",
+  "what": "Co se posluchačům ukazuje jako právě hraje.",
+  "how": "Názvy posílá enkodér, vysílací program přes API, nebo je zadáš ručně.",
+  "steps": [
+   "Zapni posílání názvů v enkodéru.",
+   "Nastav náhradní text pro chvíle bez názvu.",
+   "Pro vysílací program vytvoř klíč API."
+  ],
+  "docSlug": "metadata-a-prehravace"
+ },
+ "players": {
+  "title": "Přehrávače",
+  "what": "Hotová stránka s přehrávačem a kód pro web.",
+  "how": "Barvu a logo převezme ze stanice. Adresa funguje i samostatně.",
+  "steps": [
+   "Nastav stanici barvu a logo.",
+   "Zkopíruj kód pro vložení.",
+   "Vlož ho na web a zkus na telefonu."
+  ],
+  "docSlug": "metadata-a-prehravace"
+ },
+ "inspector": {
+  "title": "Stream Inspector",
+  "what": "Kontrola libovolného streamu na internetu.",
+  "how": "Server se k adrese připojí a změří formát, hlasitost a rychlost odpovědi. Vnitřní adresy odmítne.",
+  "steps": [
+   "Vlož adresu streamu.",
+   "Počkej na výsledek.",
+   "Projdi nalezené problémy."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "customers": {
+  "title": "Zákazníci",
+  "what": "Firmy a jejich stanice.",
+  "how": "Zákazník může mít víc stanic a jeho uživatelé uvidí jen je.",
+  "steps": [
+   "Přidej zákazníka a kontakt.",
+   "Přiřaď mu stanice.",
+   "Založ uživatele s rolí Zákazník."
+  ],
+  "docSlug": "uzivatele"
+ },
+ "api-keys": {
+  "title": "Klíče API",
+  "what": "Přístup pro programy.",
+  "how": "Klíč má vlastní oprávnění a stanice. Zobrazí se jen jednou.",
+  "steps": [
+   "Vytvoř klíč a pojmenuj ho podle programu.",
+   "Vyber jen nutná oprávnění a stanice.",
+   "Nastav datum konce.",
+   "Klíč hned zkopíruj."
+  ],
+  "docSlug": "uzivatele"
+ },
+ "domains": {
+  "title": "Vlastní domény",
+  "what": "Adresa rádia místo adresy serveru.",
+  "how": "Certifikát HTTPS se vystaví sám při první návštěvě.",
+  "steps": [
+   "Nasměruj DNS domény na server.",
+   "Přidej doménu ke stanici.",
+   "Klikni na Ověřit."
+  ],
+  "docSlug": "metadata-a-prehravace"
+ },
+ "users": {
+  "title": "Uživatelé",
+  "what": "Kdo se může přihlásit a co vidí.",
+  "how": "Role určuje oprávnění. Stanice a Zákazník vidí jen přiřazené stanice a nic nenastavují.",
+  "steps": [
+   "Přidej uživatele a vyber roli.",
+   "Přiřaď stanice.",
+   "Předej mu dočasné heslo bezpečnou cestou."
+  ],
+  "docSlug": "uzivatele"
+ },
+ "station-overview": {
+  "title": "Přehled poslechu",
+  "what": "Souhrn za zvolené období.",
+  "how": "Relace se počítá po skončení, proto dnešní čísla během dne rostou.",
+  "steps": [
+   "Vyber období.",
+   "Porovnej průměr a maximum.",
+   "Klikni na graf a uvidíš přesnou hodnotu."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-listeners": {
+  "title": "Kdo poslouchá",
+  "what": "Země, přehrávače a časy poslechu.",
+  "how": "Unikátní posluchači jsou odhad podle IP adresy a přehrávače.",
+  "steps": [
+   "Vyber rozpad, například podle hodin.",
+   "Najdi nejsilnější část dne.",
+   "Data stáhneš jako CSV."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-tracks": {
+  "title": "Odehrané skladby",
+  "what": "Co hrálo a kolik lidí poslouchalo.",
+  "how": "Seznam vzniká z názvů, které posílá studio.",
+  "steps": [
+   "Vyber období.",
+   "Přepni mezi historií a nejhranějšími.",
+   "Když názvy chybí, zapni je v enkodéru."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-export": {
+  "title": "Export dat",
+  "what": "Stažení statistik do tabulky.",
+  "how": "Soubor CSV má kódování UTF-8 a středníky.",
+  "steps": [
+   "Vyber období a druh dat.",
+   "Klikni na Stáhnout CSV.",
+   "Otevři soubor v tabulkovém programu."
+  ],
+  "docSlug": "statistiky"
+ },
+ "station-connection": {
+  "title": "Připojení studia",
+  "what": "Údaje pro enkodér.",
+  "how": "Zadej je v programu BUTT nebo jiném enkodéru. Heslo dostaneš od správce.",
+  "steps": [
+   "Zkopíruj adresu, port a mountpoint.",
+   "Typ serveru nastav na Icecast.",
+   "Spusť vysílání a zkontroluj stav na přehledu."
+  ],
+  "docSlug": "pro-stanici"
+ },
+ "account": {
+  "title": "Můj účet",
+  "what": "Heslo, jazyk a dvoufázové ověření.",
+  "how": "Dvoufázové ověření chrání účet i při úniku hesla.",
+  "steps": [
+   "Zapni dvoufázové ověření.",
+   "Naskenuj kód aplikací v telefonu.",
+   "Ulož si záložní kódy."
+  ],
+  "docSlug": "pro-stanici"
+ },
+ "audit": {
+  "title": "Audit",
+  "what": "Kdo, kdy a co změnil.",
+  "how": "Zapisuje se každá změna nastavení i s IP adresou. Záznamy nejdou upravit.",
+  "steps": [
+   "Vyfiltruj uživatele nebo akci.",
+   "Otevři záznam a uvidíš podrobnosti."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "security": {
+  "title": "Bezpečnost",
+  "what": "Uživatelé, ověřování a ochrana přístupu.",
+  "how": "Nejvíc pomůže dvoufázové ověření správců a omezení na známé IP adresy.",
+  "steps": [
+   "Vyžaduj dvoufázové ověření pro správce.",
+   "Omez přístup správců na své adresy.",
+   "Smaž nepoužívané účty a klíče."
+  ],
+  "docSlug": "zabezpeceni"
+ },
+ "settings": {
+  "title": "Nastavení systému",
+  "what": "Uchovávání dat, časové pásmo a zálohy.",
+  "how": "Zálohy leží na stejném serveru, proto si je stahuj i jinam.",
+  "steps": [
+   "Zkontroluj, jak dlouho se uchovávají IP adresy.",
+   "Nastav čas a počet záloh.",
+   "Zálohu i soubor .env ulož mimo server."
+  ],
+  "docSlug": "zalohy"
+ },
+ "monitoring": {
+  "title": "Monitoring Center",
+  "what": "Dohled nad signálem všech stanic.",
+  "how": "Tento modul připravujeme. Hlídání ticha u zdrojů už funguje, nastavíš ho v Audio zdrojích.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "incidents": {
+  "title": "Incidenty",
+  "what": "Poruchy, jejich řešení a upozornění.",
+  "how": "Tento modul připravujeme. Výpadky a přepnutí zatím najdeš v aktivitě na dashboardu.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "archive": {
+  "title": "Archiv vysílání",
+  "what": "Záznam odvysílaného programu.",
+  "how": "Tento modul připravujeme. Do souboru už umí nahrávat ručně přidaný mount.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "audience": {
+  "title": "Audience Intelligence",
+  "what": "Podrobný rozbor poslechu.",
+  "how": "Tento modul připravujeme. Základní statistiky, rozpady a export už najdeš u stanice.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "reports": {
+  "title": "Reporty",
+  "what": "Pravidelné přehledy e-mailem a v PDF.",
+  "how": "Tento modul připravujeme. Data si zatím stáhneš jako CSV u stanice.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "automation": {
+  "title": "Automatizace",
+  "what": "Pravidla, která reagují na události.",
+  "how": "Tento modul připravujeme. Přepnutí na zálohu při výpadku už funguje samo.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "billing": {
+  "title": "Fakturace",
+  "what": "Služby, ceny a faktury zákazníků.",
+  "how": "Tento modul připravujeme. Fakturační údaje zákazníků už můžeš vyplnit.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "ads": {
+  "title": "Reklamní systém",
+  "what": "Kampaně a spoty ve vysílání.",
+  "how": "Tento modul připravujeme. Zatím nic nenastavuješ.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "intelligence": {
+  "title": "Inteligence",
+  "what": "Rozbory a doporučení z dat stanic.",
+  "how": "Tento modul připravujeme. Doporučení budou jen číst data a do vysílání sama nezasáhnou.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "autodj": {
+  "title": "AutoDJ",
+  "what": "Automatické hraní podle programu.",
+  "how": "Tento modul připravujeme. Seznam skladeb jako zdroj už funguje.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "dab": {
+  "title": "DAB+ vysílání",
+  "what": "Napojení na systém digitálního rozhlasu.",
+  "how": "Tento modul připravujeme. Bude oddělené, takže výpadek internetového vysílání DAB+ neovlivní.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "failover": {
+  "title": "Failover",
+  "what": "Převzetí vysílání jiným serverem.",
+  "how": "Tento modul připravujeme. Záložní zdroje jedné stanice už fungují, nastavíš je ve směrování.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "digital-twin": {
+  "title": "Digital Twin",
+  "what": "Mapa celé vysílací cesty.",
+  "how": "Tento modul připravujeme. Stav stanic a serverů zatím ukazuje dashboard.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "observatory": {
+  "title": "Radio Observatory",
+  "what": "Porovnání rádií na trhu.",
+  "how": "Tento modul připravujeme. Jednotlivý cizí stream už zkontroluješ ve Stream Inspectoru.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ },
+ "quality": {
+  "title": "Skóre kvality",
+  "what": "Jedno číslo za dostupnost, zvuk a údaje.",
+  "how": "Tento modul připravujeme. Dostupnost už vidíš ve statistikách stanice.",
+  "steps": [],
+  "docSlug": "pro-stanici"
+ },
+ "economics": {
+  "title": "Náklady a výnosy",
+  "what": "Kolik která stanice stojí a vydělá.",
+  "how": "Tento modul připravujeme. Přenesená data už vidíš ve statistikách.",
+  "steps": [],
+  "docSlug": "pripravujeme"
+ }
+}
