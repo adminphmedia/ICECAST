@@ -10,14 +10,14 @@ const startTime = (pid: number): string | null => { try { const s = readFileSync
  * after its own restart, so updating or crashing the agent never interrupts a broadcast.
  */
 export class Service {
-  name: string; kind: 'icecast' | 'engine'; id: string; pidFile: string; logFile: string
+  name: string; kind: 'icecast' | 'engine' | 'recorder'; id: string; pidFile: string; logFile: string
   command: () => [string, string[]]
   /** Every engine process has its own socket: during a takeover two of them run side by side. */
   socket = ''
   pid = 0; since = 0; restarts = 0; wanted = true; busy = false; failedAt: number[] = []; nextTry = 0
   private cpu = { at: 0, ticks: 0, percent: 0 }
   onRestart: () => void = () => {}
-  constructor(o: { name: string; kind: 'icecast' | 'engine'; id: string; pidFile: string; logFile: string; command: () => [string, string[]] }) {
+  constructor(o: { name: string; kind: 'icecast' | 'engine' | 'recorder'; id: string; pidFile: string; logFile: string; command: () => [string, string[]] }) {
     this.name = o.name; this.kind = o.kind; this.id = o.id; this.pidFile = o.pidFile; this.logFile = o.logFile; this.command = o.command
     const p = readJson<{ pid: number; start: string; since: number; socket: string } | null>(o.pidFile, null)
     if (p && startTime(p.pid) === p.start) { this.pid = p.pid; this.since = p.since; this.socket = p.socket; log(`${o.name}: still running (pid ${p.pid}), taking over`) }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs or updates ORCA STREAM on a Linux server with Docker.
+# Installs ORCA STREAM on a Linux server with Docker, or changes its domain. A newer version is installed with ./update.sh
 # Usage: ./install.sh stream.example.org https://my-app.lovable.app
 set -eu
 cd "$(dirname "$0")"
@@ -8,6 +8,7 @@ rnd() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 get() { sed -n "s/^$1=//p" .env | head -1; }
 set_() { if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
 
+mkdir -p state
 umask 077
 [ -f .env ] || cp .env.example .env
 chmod 600 .env
@@ -24,6 +25,11 @@ echo "Building, the first time takes several minutes..."
 docker compose --profile web build --quiet
 docker compose --profile web up -d --remove-orphans
 i=0; until docker compose exec -T api node -e "fetch('http://127.0.0.1:8080/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null; do i=$((i+1)); [ $i -lt 60 ] || { echo "The API did not start:"; docker compose logs --tail 30 api; exit 1; }; sleep 2; done
+
+# Once a day the server finds out whether a newer version exists. It only looks; updating is up to you.
+if [ -d .git ] && [ -d /etc/cron.daily ] && [ -w /etc/cron.daily ]; then
+  printf '#!/bin/sh\n"%s/update.sh" --check >/dev/null 2>&1 || true\n' "$(pwd)" > /etc/cron.daily/orca-update-check; chmod 755 /etc/cron.daily/orca-update-check
+fi
 
 echo
 echo "ORCA STREAM is running at $(get PUBLIC_URL)"

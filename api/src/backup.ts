@@ -9,6 +9,7 @@ import { invalid } from './errors.ts'
 const TABLES: [string, string[]][] = [
   ['customers', ['id']], ['users', ['id']], ['api_keys', ['id']], ['settings', ['key']], ['nodes', ['id']], ['certificates', ['id']], ['user_lists', ['id']], ['user_list_users', ['list_id', 'username']], ['instances', ['id']], ['instance_revisions', ['instance_id', 'revision']],
   ['encoder_profiles', ['id']], ['stations', ['id']], ['user_stations', ['user_id', 'station_id']], ['media_files', ['id']], ['sources', ['id']], ['outputs', ['id']], ['domains', ['id']],
+  ['notification_channels', ['id']], ['notification_rules', ['id']], ['maintenance_windows', ['id']], ['encoders', ['id']], ['protected_ranges', ['id']],
 ]
 const dir = `${env.dataDir}/backups`
 

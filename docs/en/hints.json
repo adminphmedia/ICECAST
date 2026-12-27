@@ -608,24 +608,38 @@
  },
  "monitoring": {
   "title": "Monitoring Center",
-  "what": "Watching the signal of all stations.",
-  "how": "This module is coming soon. Silence detection at sources already works, set it up in Audio sources.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "The state of all stations as a listener hears them.",
+  "how": "The server listens to every stream all the time and measures it. A problem starts only after it has lasted for the set time.",
+  "steps": [
+   "Start with the red stations.",
+   "Open a station and see which check failed.",
+   "Play the audio with the play button.",
+   "Change the limits in Rules."
+  ],
+  "docSlug": "monitoring"
  },
  "incidents": {
   "title": "Incidents",
-  "what": "Failures, their handling and notifications.",
-  "how": "This module is coming soon. For now you find outages and switches in the activity on the dashboard.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "What went wrong, when, and who is handling it.",
+  "how": "Related problems become one incident. It closes by itself after a minute without trouble.",
+  "steps": [
+   "Open the incident and read the cause.",
+   "Click Take over so that others know you are handling it.",
+   "Listen to the recording of the start.",
+   "Write a note about what helped."
+  ],
+  "docSlug": "incidenty"
  },
  "archive": {
   "title": "Broadcast archive",
-  "what": "A recording of the broadcast programme.",
-  "how": "This module is coming soon. A manually added mount can already record to a file.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "A recording of the broadcast, second by second.",
+  "how": "It is recorded without conversion, either the output for listeners or the input from the studio. Old recordings are deleted automatically.",
+  "steps": [
+   "Click the timeline and listen.",
+   "Mark a period and export it or share it by link.",
+   "Lock an important period so that it is not deleted."
+  ],
+  "docSlug": "archiv"
  },
  "audience": {
   "title": "Audience Intelligence",
@@ -705,11 +719,15 @@
   "docSlug": "pripravujeme"
  },
  "quality": {
-  "title": "Quality Score",
-  "what": "One number for availability, audio and data.",
-  "how": "This module is coming soon. You already see availability in the station statistics.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "title": "Broadcast quality",
+  "what": "One number from 0 to 100 for the chosen period.",
+  "how": "It consists of availability, audio, source, song titles and the archive. What a station does not use does not lower the score.",
+  "steps": [
+   "Find the weakest part.",
+   "Open it and look at the measured values.",
+   "Compare the periods before and after a change."
+  ],
+  "docSlug": "incidenty"
  },
  "economics": {
   "title": "Costs and revenue",
@@ -717,5 +735,28 @@
   "how": "This module is coming soon. You already see transferred data in the statistics.",
   "steps": [],
   "docSlug": "pripravujeme"
+ },
+ "notifications": {
+  "title": "Notifications",
+  "what": "Whom to contact, and how, when something fails.",
+  "how": "A channel is a place to send to. A rule says at which severity and after what time.",
+  "steps": [
+   "Create a channel and send a test.",
+   "Add a rule and choose the lowest severity.",
+   "Add another step in case nobody takes the incident over.",
+   "For an outage of the whole server, set the sign of life."
+  ],
+  "docSlug": "upozorneni"
+ },
+ "updates": {
+  "title": "Version and updates",
+  "what": "Which version is running and whether there is a newer one.",
+  "how": "The server looks once a day. You update with a command on the server, and a backup is made first.",
+  "steps": [
+   "Read what the new version brings.",
+   "See whether the change concerns broadcasting.",
+   "Copy the command and run it on the server."
+  ],
+  "docSlug": "aktualizace"
  }
 }

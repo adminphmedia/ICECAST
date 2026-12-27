@@ -50,7 +50,7 @@ export class Icecast {
   }
   async listeners(mount: string): Promise<LiveListenerRaw[]> {
     const src = (await this.get('listclients', { mount })).icestats?.source ?? []
-    return src.flatMap((s: any) => s.listener ?? []).map((l: any) => ({
+    return src.flatMap((s: any) => s.listener ?? []).filter((l: any) => !/^ORCA-/.test(text(l.useragent) ?? text(l.UserAgent) ?? '')).map((l: any) => ({
       id: text(l.id) ?? text(l.ID) ?? l['@id'], ip: text(l.ip) ?? text(l.IP) ?? '', userAgent: text(l.useragent) ?? text(l.UserAgent), username: text(l.username), role: text(l.role), referer: text(l.referer) ?? text(l.Referer), connectedSeconds: num(text(l.connected) ?? text(l.Connected)), tls: text(l.tls) === 'true' || l.tls === '1', protocol: text(l.protocol) ?? 'http',
     }))
   }

@@ -84,6 +84,44 @@ create table tracks (id bigserial primary key, station_id uuid not null referenc
 create index on tracks (station_id, time desc);
 create table backups (id uuid primary key default gen_random_uuid(), created_at timestamptz not null default now(), kind text not null, size_bytes bigint not null, file text not null);
 `,
+  // Monitoring, incidents, notifications and archive.
+  `
+alter table stations add column monitoring jsonb not null default '{}', add column recording jsonb not null default '{}';
+create table incidents (id uuid primary key default gen_random_uuid(), number bigint generated always as identity, station_id uuid references stations on delete cascade, node_id uuid references nodes on delete cascade,
+  severity text not null, type text not null, cause text, state text not null default 'open', started_at timestamptz not null, noticed_at timestamptz not null default now(), stable_since timestamptz, ended_at timestamptz,
+  acknowledged_by text, muted boolean not null default false, affected_listeners integer not null default 0, params jsonb not null default '{}');
+create index on incidents (state);
+create index on incidents (station_id, started_at desc);
+create index on incidents (started_at desc);
+create table problems (id uuid primary key, incident_id uuid references incidents on delete cascade, station_id uuid references stations on delete cascade, node_id uuid references nodes on delete cascade, type text not null, origin text not null,
+  severity text not null, value double precision, detail jsonb not null default '{}', started_at timestamptz not null, ended_at timestamptz);
+create index on problems (station_id, started_at);
+create index on problems (node_id, started_at);
+create index on problems (incident_id);
+create index problems_open on problems (origin) where ended_at is null;
+create table incident_timeline (id bigserial primary key, incident_id uuid not null references incidents on delete cascade, time timestamptz not null default now(), kind text not null, detail jsonb not null default '{}', text text, username text);
+create index on incident_timeline (incident_id, time);
+create table notification_channels (id uuid primary key default gen_random_uuid(), name text not null, type text not null, config_enc text not null, language text not null default 'cs', enabled boolean not null default true, created_at timestamptz not null default now());
+create table notification_rules (id uuid primary key default gen_random_uuid(), name text not null, station_id uuid references stations on delete cascade, enabled boolean not null default true, data jsonb not null, created_at timestamptz not null default now());
+create table notifications (id bigserial primary key, incident_id uuid references incidents on delete cascade, channel_id uuid not null references notification_channels on delete cascade, event text not null, severity text, status text not null default 'queued',
+  attempts integer not null default 0, next_at timestamptz not null default now(), error text, created_at timestamptz not null default now(), sent_at timestamptz, unique (incident_id, channel_id, event));
+create index on notifications (status, next_at);
+create table push_subscriptions (id uuid primary key default gen_random_uuid(), user_id uuid not null references users on delete cascade, endpoint text not null unique, keys jsonb not null, device text, created_at timestamptz not null default now(), last_ok_at timestamptz);
+create table maintenance_windows (id uuid primary key default gen_random_uuid(), scope text not null check (scope in ('all','node','station')), target_id uuid, starts_at timestamptz not null, ends_at timestamptz not null, reason text not null, created_by text, created_at timestamptz not null default now());
+create table encoders (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, source_id uuid references sources on delete set null, data jsonb not null, created_at timestamptz not null default now());
+create table levels (station_id uuid not null references stations on delete cascade, bucket timestamptz not null, lufs real[], peak real[], lufs_avg real, peak_max real, silent_seconds integer not null, bad_seconds integer not null, seconds integer not null, bitrate integer, primary key (station_id, bucket));
+create index on levels (bucket);
+-- No reference to the station: the files must be deleted first, see the job for the archive.
+create table archive_segments (id uuid primary key, station_id uuid not null, node_id uuid not null references nodes on delete cascade, point text not null, started_at timestamptz not null, ended_at timestamptz not null, path text not null, size_bytes bigint not null, sha256 text not null,
+  codec text, local boolean not null, remote boolean not null, damaged boolean not null default false, checked_at timestamptz, orphaned_at timestamptz);
+create index on archive_segments (station_id, point, started_at);
+create index on archive_segments (ended_at);
+create table protected_ranges (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, from_at timestamptz not null, to_at timestamptz not null, reason text not null, until_at timestamptz, created_by text, created_at timestamptz not null default now());
+create table clips (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, incident_id uuid references incidents on delete set null, kind text not null, name text, point text, format text, from_at timestamptz, to_at timestamptz,
+  status text not null default 'preparing', error text, ext text, size_bytes bigint, expires_at timestamptz, password_hash text, downloadable boolean not null default true, opens integer not null default 0, created_by text, created_at timestamptz not null default now());
+create index on clips (station_id, kind, created_at desc);
+create index on clips (incident_id);
+`,
 ]
 
 export async function migrate(): Promise<void> {

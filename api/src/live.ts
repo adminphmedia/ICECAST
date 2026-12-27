@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { q, one, type Row } from './db.ts'
+import type { MonitorReport, ProbeReport } from './monitoring.ts'
 
 /** What the agents report. Kept in memory only: it is refreshed every two seconds. */
 export type MountStat = {
@@ -11,10 +12,10 @@ export type InstanceReport = {
   id: string; online: boolean; version: string | null; startedAt: string | null; listeners: number; clients: number; sources: number; listenerConnections: number; sourceConnections: number
   bandwidthOutBps: number; bandwidthInBps: number; mounts: MountStat[]
 }
-export type Service = { name: string; kind: 'icecast' | 'engine' | 'agent'; status: 'running' | 'stopped' | 'failed' | 'starting'; since: string | null; restarts: number; cpuPercent: number | null; memoryBytes: number | null; openFiles: number | null; connections: number | null; id: string | null }
+export type Service = { name: string; kind: 'icecast' | 'engine' | 'recorder' | 'agent'; status: 'running' | 'stopped' | 'failed' | 'starting'; since: string | null; restarts: number; cpuPercent: number | null; memoryBytes: number | null; openFiles: number | null; connections: number | null; id: string | null }
 export type HostStat = { cpuPercent: number; loadAverage: number; memoryUsedBytes: number; memoryTotalBytes: number; diskUsedBytes: number; diskTotalBytes: number; netOutBps: number; netInBps: number; netErrors: number; openFiles: number; connections: number }
-export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null }>; outputs: Record<string, { source: string; up: boolean }> }
-export type NodeReport = { host: HostStat; services: Service[]; instances: InstanceReport[]; stations: StationReport[] }
+export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null }>; outputs: Record<string, { source: string; up: boolean }>; recorders: { point: 'input' | 'output'; running: boolean; lastSegmentAt: string | null }[] }
+export type NodeReport = { host: HostStat; services: Service[]; instances: InstanceReport[]; stations: StationReport[]; monitors: MonitorReport[]; probes: ProbeReport[]; storage: { error: string | null; waiting: number; totalBytes: number | null; freeBytes: number | null } }
 
 export const live = new Map<string, NodeReport & { at: number }>()
 export const bus = new EventEmitter()
@@ -30,6 +31,14 @@ export function instanceReport(id: string): InstanceReport | null {
 }
 export function stationReport(nodeId: string, id: string): StationReport | null {
   return nodeReport(nodeId)?.stations.find(s => s.id === id) ?? null
+}
+
+export function monitorReport(nodeId: string, stationId: string): MonitorReport | null {
+  return nodeReport(nodeId)?.monitors?.find(m => m.id === stationId) ?? null
+}
+/** Results of all servers that check the address of a station, each with the server it comes from. */
+export function probeReports(stationId: string): (ProbeReport & { nodeId: string })[] {
+  return [...live].flatMap(([n, r]) => nodeOnline(n) ? (r.probes ?? []).filter(p => p.stationId === stationId).map(p => ({ ...p, nodeId: n })) : [])
 }
 
 export type NowPlaying = { artist: string | null; title: string; artworkUrl: string | null; startedAt: string }
@@ -77,3 +86,7 @@ export const wakeNode = (nodeId: string) => bus.emit(`wake:${nodeId}`)
 
 /** One connected listener as the agent reads it from Icecast. */
 export type LiveListenerRaw = { id: string; ip: string; userAgent: string | null; username: string | null; role: string | null; referer: string | null; connectedSeconds: number; tls: boolean; protocol: string }
+
+/** Stations whose level meters somebody is looking at. The agents send fast measurements only for these. */
+export const watchers = new Set<() => string[]>()
+export const watchedStations = () => [...new Set([...watchers].flatMap(f => f()))]

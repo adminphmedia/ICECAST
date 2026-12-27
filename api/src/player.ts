@@ -49,3 +49,26 @@ if('mediaSession'in navigator){navigator.mediaSession.setActionHandler('play',st
 new EventSource('/api/v1/public/stations/'+D.slug+'/events').addEventListener('now-playing',e=>{D.now=JSON.parse(e.data);show()});show();
 </script></body></html>`
 }
+
+type Share = { name: string; station: string; color: string | null; timezone: string; from: Date; to: Date; status: string; audioUrl: string | null; download: boolean; wrong: boolean; lang: 'cs' | 'en' }
+const S = {
+  cs: { password: 'Heslo', open: 'Otevřít', wrong: 'Heslo není správné.', locked: 'Záznam je chráněný heslem.', preparing: 'Záznam se připravuje. Stránka se sama obnoví.', failed: 'Záznam se nepodařilo připravit.', download: 'Stáhnout' },
+  en: { password: 'Password', open: 'Open', wrong: 'The password is not correct.', locked: 'The recording is protected by a password.', preparing: 'The recording is being prepared. The page refreshes itself.', failed: 'The recording could not be prepared.', download: 'Download' },
+}
+/** Page of a shared piece of the archive. Works without scripts. */
+export function sharePage(d: Share): string {
+  const t = S[d.lang], color = d.color ?? '#1f6feb', fmt = new Intl.DateTimeFormat(d.lang === 'cs' ? 'cs-CZ' : 'en-GB', { timeZone: d.timezone, dateStyle: 'long', timeStyle: 'medium' })
+  const body = d.audioUrl ? `<audio controls preload="metadata" src="${esc(d.audioUrl)}"${d.download ? '' : ' controlslist="nodownload"'}></audio>${d.download ? `<a class="b" href="${esc(d.audioUrl)}&amp;download=1">${t.download}</a>` : ''}`
+    : d.status === 'preparing' ? `<p>${t.preparing}</p>` : d.status === 'failed' ? `<p>${t.failed}</p>`
+    : `<form method="post"><p>${t.locked}</p>${d.wrong ? `<p class="e" role="alert">${t.wrong}</p>` : ''}<label>${t.password}<input type="password" name="password" required autofocus autocomplete="off"></label><button class="b">${t.open}</button></form>`
+  return `<!DOCTYPE html>
+<html lang="${d.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(d.name)}</title>${d.status === 'preparing' ? '<meta http-equiv="refresh" content="4">' : ''}
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--text:#15181d;--muted:#5b6472;--line:#dfe3e8;--brand:${color};--on:${onColor(color)}}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#181c22;--text:#eef1f5;--muted:#9aa4b2;--line:#2b323c}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;padding:16px}
+main{width:100%;max-width:520px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}h1{font-size:20px;margin:0 0 4px;overflow-wrap:anywhere}p{margin:0 0 16px;color:var(--muted)}.e{color:#d92d20}
+audio{width:100%;display:block}label{display:block;margin-bottom:12px}input{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit}
+.b{display:inline-block;margin-top:16px;padding:10px 18px;border:0;border-radius:8px;background:var(--brand);color:var(--on);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}form .b{margin-top:0}
+</style></head><body><main><h1>${esc(d.name)}</h1><p>${esc(d.station)} · ${esc(fmt.format(d.from))} – ${esc(new Intl.DateTimeFormat(d.lang === 'cs' ? 'cs-CZ' : 'en-GB', { timeZone: d.timezone, timeStyle: 'medium' }).format(d.to))}</p>${body}</main></body></html>`
+}

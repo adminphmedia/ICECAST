@@ -9,6 +9,7 @@ COPY --from=deps /app/node_modules /app/api/node_modules
 COPY api/package.json /app/api/
 COPY api/src /app/api/src
 COPY docs /app/docs
+COPY VERSION /app/
 USER orca
 WORKDIR /app/api
 VOLUME /data

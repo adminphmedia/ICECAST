@@ -608,24 +608,38 @@
  },
  "monitoring": {
   "title": "Monitoring Center",
-  "what": "Dohled nad signálem všech stanic.",
-  "how": "Tento modul připravujeme. Hlídání ticha u zdrojů už funguje, nastavíš ho v Audio zdrojích.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "Stav všech stanic, jak je slyší posluchač.",
+  "how": "Server každý stream nepřetržitě poslouchá a měří. Problém vznikne, až když trvá nastavenou dobu.",
+  "steps": [
+   "Začni od červených stanic.",
+   "Otevři stanici a podívej se, která kontrola selhala.",
+   "Pusť si zvuk tlačítkem přehrávání.",
+   "Hranice změníš v Pravidlech."
+  ],
+  "docSlug": "monitoring"
  },
  "incidents": {
   "title": "Incidenty",
-  "what": "Poruchy, jejich řešení a upozornění.",
-  "how": "Tento modul připravujeme. Výpadky a přepnutí zatím najdeš v aktivitě na dashboardu.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "Co se pokazilo, kdy a kdo to řeší.",
+  "how": "Související problémy se spojí do jednoho incidentu. Po minutě bez potíží se uzavře sám.",
+  "steps": [
+   "Otevři incident a přečti si příčinu.",
+   "Klikni na Převzít, ať ostatní vědí, že se o něj staráš.",
+   "Poslechni si záznam začátku.",
+   "Napiš poznámku, co pomohlo."
+  ],
+  "docSlug": "incidenty"
  },
  "archive": {
   "title": "Archiv vysílání",
-  "what": "Záznam odvysílaného programu.",
-  "how": "Tento modul připravujeme. Do souboru už umí nahrávat ručně přidaný mount.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "Záznam vysílání po sekundách.",
+  "how": "Nahrává se bez převodu, buď výstup pro posluchače, nebo vstup ze studia. Staré záznamy se mažou samy.",
+  "steps": [
+   "Klikni na časovou osu a poslouchej.",
+   "Označ úsek a vyexportuj ho nebo sdílej odkazem.",
+   "Důležitý úsek zamkni, ať se nesmaže."
+  ],
+  "docSlug": "archiv"
  },
  "audience": {
   "title": "Audience Intelligence",
@@ -705,11 +719,15 @@
   "docSlug": "pripravujeme"
  },
  "quality": {
-  "title": "Skóre kvality",
-  "what": "Jedno číslo za dostupnost, zvuk a údaje.",
-  "how": "Tento modul připravujeme. Dostupnost už vidíš ve statistikách stanice.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "title": "Kvalita vysílání",
+  "what": "Jedno číslo od 0 do 100 za zvolené období.",
+  "how": "Skládá se z dostupnosti, zvuku, zdroje, názvů skladeb a archivu. Co stanice nepoužívá, skóre nesnižuje.",
+  "steps": [
+   "Najdi nejslabší část.",
+   "Otevři ji a podívej se na naměřené hodnoty.",
+   "Porovnej období před změnou a po ní."
+  ],
+  "docSlug": "incidenty"
  },
  "economics": {
   "title": "Náklady a výnosy",
@@ -717,5 +735,28 @@
   "how": "Tento modul připravujeme. Přenesená data už vidíš ve statistikách.",
   "steps": [],
   "docSlug": "pripravujeme"
+ },
+ "notifications": {
+  "title": "Upozornění",
+  "what": "Komu a jak se ozvat, když něco selže.",
+  "how": "Kanál je místo, kam se posílá. Pravidlo říká, při jaké závažnosti a po jaké době.",
+  "steps": [
+   "Založ kanál a pošli zkoušku.",
+   "Přidej pravidlo a vyber nejnižší závažnost.",
+   "Přidej další krok pro případ, že incident nikdo nepřevezme.",
+   "Pro výpadek celého serveru nastav hlášení, že server žije."
+  ],
+  "docSlug": "upozorneni"
+ },
+ "updates": {
+  "title": "Verze a aktualizace",
+  "what": "Jaká verze běží a zda je novější.",
+  "how": "Server se dívá jednou denně. Aktualizuje se příkazem na serveru, před změnou vznikne záloha.",
+  "steps": [
+   "Přečti si, co nová verze přináší.",
+   "Zjisti, zda se změna týká vysílání.",
+   "Zkopíruj příkaz a spusť ho na serveru."
+  ],
+  "docSlug": "aktualizace"
  }
 }

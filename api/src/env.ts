@@ -17,7 +17,11 @@ export const env = {
   port: Number(process.env.PORT ?? 8080),
   host: process.env.HOST ?? '0.0.0.0',
   dataDir: process.env.ORCA_DATA_DIR ?? '/data',
+  /** Written by update.sh. */
+  stateDir: process.env.ORCA_STATE_DIR ?? '/state',
   trustProxy: process.env.TRUST_PROXY === '1',
+  /** How the API reaches Icecast on the same machine, for listening in the administration. */
+  localNodeHost: process.env.ORCA_NODE_HOST ?? '127.0.0.1',
   smtpUrl: process.env.SMTP_URL ?? '',
   mailFrom: process.env.MAIL_FROM ?? '',
   /** Public name of this server, for example stream.example.org. */

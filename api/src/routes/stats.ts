@@ -3,6 +3,7 @@ import { type App, z, Id, Paging, page, Range, range, Step, stepOf } from '../ht
 import { q, one } from '../db.ts'
 import { isStaff, maskIp, settings, stationOf } from '../auth.ts'
 import { instanceReport, type LiveListenerRaw, nodeOnline } from '../live.ts'
+import { availability } from '../incidents.ts'
 import { liveMounts, toListener } from '../views.ts'
 import { run } from './nodes.ts'
 import { stationViews } from './stations.ts'
@@ -43,13 +44,13 @@ export default async function (app: App) {
     const [s, pk, ss, up, inst] = await Promise.all([
       one(`select avg(l) a, sum(l)/60 h, sum(b) b from ${MINUTES}`, [st.id, from, to, mount]), one(`select bucket, mx from ${MINUTES} order by mx desc, bucket limit 1`, [st.id, from, to, mount]),
       one('select count(*) n, count(distinct listener_hash) u, avg(duration) d from listener_sessions where station_id=$1 and started_at>=$2 and started_at<$3 and ($4::text is null or mount_name=$4)', [st.id, from, to, mount]),
-      one(`select 100.0*count(*) filter (where o)/nullif(count(*),0) p from (select bucket, bool_or(online_samples>0) o from samples where station_id=$1 and bucket>=$2 and bucket<$3 and ($4::text is null or mount_name=$4) group by bucket) x`, [st.id, from, to, mount]),
+      availability(st, from, to),
       q('select distinct i.* from instances i join outputs o on o.instance_id=i.id where o.station_id=$1', [st.id]),
     ])
     const live = (await Promise.all(inst.map(i => liveMounts(i, new Set([st.id]))))).flat()
     return {
       live, listenersNow: live.reduce((n, m) => n + m.listeners, 0), peak: Number(pk?.mx ?? 0), peakAt: pk?.bucket ?? null, averageListeners: Math.round((s!.a ?? 0) * 10) / 10, listeningHours: Math.round((s!.h ?? 0) * 10) / 10,
-      sessions: ss!.n, uniqueListeners: ss!.u, averageSessionSeconds: Math.round(ss!.d ?? 0), bytesOut: Number(s!.b ?? 0), uptimePercent: up?.p === null || up?.p === undefined ? null : Math.round(up.p * 100) / 100,
+      sessions: ss!.n, uniqueListeners: ss!.u, averageSessionSeconds: Math.round(ss!.d ?? 0), bytesOut: Number(s!.b ?? 0), uptimePercent: up.percent,
     }
   })
   app.get('/stations/:id/timeseries', { ...S, schema: { params: P, querystring: Q.extend({ step: Step }) } }, async req => {

@@ -33,7 +33,7 @@ V souboru `.env` je klíč `ORCA_MASTER_KEY`. Šifruje uložená hesla i zálohy
 Certifikát pro doménu si server vyžádá a obnovuje sám. Podmínkou je správný DNS záznam a otevřené porty 80 a 443. Přes HTTPS se poslouchá na adrese bez portu, například `https://stream.example.org/radio.mp3`. Prohlížeče na stránkách s HTTPS nepřehrají stream bez HTTPS, proto na web dávej vždy tuto adresu.
 
 ## E-maily
-Aby fungovalo zapomenuté heslo, doplň do `.env` hodnoty `SMTP_URL` a `MAIL_FROM` a spusť znovu `./install.sh`.
+Odchozí poštu nastavíš v administraci v **Nastavení → Odchozí pošta**. Potřebují ji zapomenutá hesla a upozornění.
 
 ## Země posluchačů
 Server sám zemi nepozná. Potřebuje databázi ve formátu MMDB, například GeoLite2 City od firmy MaxMind (zdarma po registraci, platí její licence). Soubor nahraj příkazem `docker compose cp GeoLite2-City.mmdb api:/data/geoip.mmdb` a spusť `docker compose restart api`.

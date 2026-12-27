@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { q, one, type Row } from './db.ts'
 import { decrypt, derive } from './crypto.ts'
 import { wakeNode } from './live.ts'
+import { mergeRules, SERVER_PROBLEMS, type ArchiveStorage, type MonitorRules, type MonitorTarget, type ProbeTarget, type RecorderTarget } from './monitoring.ts'
+import { listenUrl } from './views.ts'
 import { type IcecastConfig, Mount, renderIcecast, renderKh, type RenderContext } from './icecast.ts'
 
 /** Everything a node needs to broadcast on its own. The agent stores it on disk, so an API outage does not stop anything. */
@@ -11,7 +13,9 @@ export type DesiredState = {
   revision: number
   maintenance: boolean
   instances: { id: string; name: string; engine: string; port: number; adminUser: string; adminPassword: string; files: Record<string, string>; publicMounts: Record<string, { stationId: string | null; codec: string | null; bitrate: number | null }> }[]
-  stations: { id: string; name: string; script: string; playlists: Record<string, string[]>; media: { id: string; sha256: string; ext: string }[]; sources: Record<string, { instanceId: string; mountName: string }>; outputs: string[]; forced: { outputId: string | null; sourceId: string; untilAt: string | null }[] }[]
+  stations: { id: string; name: string; script: string; playlists: Record<string, string[]>; media: { id: string; sha256: string; ext: string }[]; sources: Record<string, { instanceId: string; mountName: string }>; outputs: string[]; forced: { outputId: string | null; sourceId: string; untilAt: string | null }[]; monitor: MonitorTarget; recorders: RecorderTarget[] }[]
+  probes: ProbeTarget[]; probeSeconds: number
+  storage: ArchiveStorage | null
 }
 
 export const NODE_DATA = '/data'
@@ -153,7 +157,8 @@ export function managedMounts(inst: Row, ctx: Ctx, stations: Row[]): { mounts: M
       const p = o.profile_id ? ctx.profiles.get(o.profile_id) : null
       const limits = [o.data.maxListeners, st.data.maxListeners].filter((x): x is number => typeof x === 'number')
       mounts.push(Mount.parse({
-        managed: true, stationId: st.id, mountName: o.mount_name, username: 'source', password: outputSecret(o.id), maxListeners: limits.length ? Math.min(...limits) : null, streamName: st.name, streamDescription: st.data.description || null,
+        managed: true, stationId: st.id, mountName: o.mount_name, username: 'source', password: outputSecret(o.id), // Our own monitor, recorder and check must not take places of listeners.
+        maxListeners: limits.length && Math.min(...limits) > 0 ? Math.min(...limits) + 3 : limits.length ? 0 : null, streamName: st.name, streamDescription: st.data.description || null,
         streamUrl: st.data.website || null, genre: st.data.genre || null, bitrate: p?.data.bitrateKbps ? String(p.data.bitrateKbps) : null, contentType: p ? mimeOf[p.data.codec] : null, public: o.data.public ? 'yes' : 'no', hidden: !o.data.public, charset: 'UTF-8',
         // About five seconds of audio for a quick start. The server-wide size would mean a long delay at low bitrates.
         burstSize: p?.data.bitrateKbps ? Math.max(16384, p.data.bitrateKbps * 625) : null,
@@ -216,11 +221,34 @@ const htpasswd = (pw: string) => createHash('md5').update(pw).digest('hex')
 
 const fileRef = (m: Row) => ({ id: m.id as string, sha256: m.sha256 as string, ext: (m.name.match(/\.[a-z0-9]{2,5}$/i)?.[0] ?? '').toLowerCase() })
 
+/** Settings of monitoring that hold for every station unless it has its own. */
+export type MonitoringSettings = { rules: Partial<MonitorRules>; slaTargetPercent: number; probeSeconds: number; heartbeatUrl: string | null }
+export async function monitoringSettings(): Promise<MonitoringSettings> {
+  return { rules: {}, slaTargetPercent: 99.9, probeSeconds: 60, heartbeatUrl: null, ...(await one("select value from settings where key='monitoring'"))?.value }
+}
+export const stationRules = (general: MonitoringSettings, st: Row): MonitorRules => mergeRules(general.rules, Object.fromEntries(Object.entries(st.monitoring?.rules ?? {}).filter(([k]) => !SERVER_PROBLEMS.includes(k as never))) as Partial<MonitorRules>)
+export async function archiveStorage(): Promise<ArchiveStorage | null> {
+  const v = (await one("select value from settings where key='archive-storage'"))?.value
+  return !v || v.type === 'none' ? null : v.type === 'nas' ? { type: 'nas' } : { ...v, secretKey: decrypt(v.secretKey) }
+}
+export const recordingDefaults = { enabled: false, points: ['output'] as ('input' | 'output')[], mode: 'copy' as 'copy' | 'encode', profileId: null as string | null, segmentMinutes: 10, retentionDays: 30, storage: 'local' as 'local' | 'remote' | 'both' }
+
+/** Active stations have not run out and are not switched off. */
+export const isActive = (st: Row) => st.active && !(st.expires_at && st.expires_at < new Date())
+
+async function probes(nodeId: string): Promise<ProbeTarget[]> {
+  const rows = await q(`select o.id, o.station_id, o.mount_name, i.active, n.id node, n.public_host from outputs o join stations s on s.id=o.station_id join instances i on i.id=o.instance_id join nodes n on n.id=i.node_id
+    where o.enabled and s.active and (s.expires_at is null or s.expires_at>now()) and not n.maintenance order by o.id`)
+  // A server without a public name can only be checked from itself.
+  return rows.filter(o => o.node === nodeId || (o.public_host && o.public_host !== 'localhost')).map(o => ({ id: o.id, stationId: o.station_id, url: listenUrl(o.public_host, portOf(o), o.mount_name) }))
+}
+
 export async function desiredState(nodeId: string): Promise<DesiredState> {
   const node = (await one('select * from nodes where id=$1', [nodeId]))!
   const { ctx, stations } = await context(nodeId)
   const media = await q('select * from media_files where station_id = any($1)', [stations.map(s => s.id)])
-  const out: DesiredState = { revision: node.desired_revision, maintenance: node.maintenance, instances: [], stations: [], webFiles: (await q('select * from media_files where station_id is null')).map(fileRef) }
+  const general = await monitoringSettings()
+  const out: DesiredState = { probes: await probes(nodeId), probeSeconds: general.probeSeconds, storage: await archiveStorage(), revision: node.desired_revision, maintenance: node.maintenance, instances: [], stations: [], webFiles: (await q('select * from media_files where station_id is null')).map(fileRef) }
   for (const inst of ctx.instances) {
     const active = inst.active as IcecastConfig
     const files: Record<string, string> = { 'icecast.xml': await render(inst, active) }
@@ -244,10 +272,20 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
     out.instances.push({ id: inst.id, name: inst.name, engine: inst.engine, port: portOf(inst), adminUser: active.authentication.adminUser, adminPassword: active.authentication.adminPassword ?? '', files, publicMounts })
   }
   for (const st of stations) {
-    if (!st.active || !ctx.instances.length || (st.expires_at && st.expires_at < new Date())) continue
+    if (!isActive(st) || !ctx.instances.length) continue
     const sources = ctx.sources.filter(s => s.station_id === st.id && s.enabled)
     const files = media.filter(m => m.station_id === st.id && m.kind === 'music').map(fileRef)
+    const main = ctx.outputs.find(o => o.station_id === st.id && o.enabled && o.data.type === 'icecast' && ctx.instances.some(i => i.id === o.instance_id)), profile = main?.profile_id ? ctx.profiles.get(main.profile_id)?.data : null
+    const at = main && { instanceId: main.instance_id as string, port: portOf(ctx.instances.find(i => i.id === main.instance_id)!), mountName: main.mount_name as string }
+    const rec = { ...recordingDefaults, ...st.recording }, encode = rec.mode === 'encode' && rec.profileId ? ctx.profiles.get(rec.profileId)?.data ?? null : null
+    const studio = [...sources].sort((a, b) => a.priority - b.priority).find(s => s.data.kind === 'push'), ingest = ctx.instances[0]!
+    const common = { encode: encode && { codec: encode.codec, bitrateKbps: encode.bitrateKbps, sampleRate: encode.sampleRate, channels: encode.channels }, segmentSeconds: rec.segmentMinutes * 60, storage: rec.storage }
+    const recorders: RecorderTarget[] = !rec.enabled ? [] : [
+      ...(rec.points.includes('output') && at ? [{ point: 'output' as const, ...at, username: null, password: null, ...common }] : []),
+      ...(rec.points.includes('input') && studio ? [{ point: 'input' as const, instanceId: ingest.id, port: portOf(ingest), mountName: studio.data.mountName, username: ENGINE_USER, password: engineSecret(ingest.id), ...common }] : []),
+    ]
     out.stations.push({
+      monitor: { rules: stationRules(general, st), order: main?.profile_id ? routesFor(st, main.id, sources).map(s => s.id) : [], mount: at ? { ...at, codec: profile?.codec ?? null, bitrate: profile?.bitrateKbps ?? null, sampleRate: profile?.sampleRate ?? null, vbr: !!profile?.vbr } : null }, recorders,
       id: st.id, name: st.name, script: stationScript(st, ctx), media: files,
       playlists: Object.fromEntries(sources.filter(s => s.data.kind === 'playlist').map(s => [s.id, (s.data.playlist?.fileIds ?? []).map((id: string) => files.find(x => x.id === id)).filter(Boolean).map((x: { id: string; ext: string }) => `${NODE_DATA}/stations/${st.id}/media/${x.id}${x.ext}`)])),
       sources: Object.fromEntries(sources.filter(s => s.data.kind === 'push').map(s => [s.id, { instanceId: ctx.instances[0]!.id, mountName: s.data.mountName }])),

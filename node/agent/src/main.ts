@@ -1,35 +1,43 @@
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { cpus } from 'node:os'
 import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import type { DesiredState } from '../../../api/src/compile.ts'
 import type { InstanceReport, StationReport } from '../../../api/src/live.ts'
+import type { LevelFrame, MonitorReport, ProbeReport } from '../../../api/src/monitoring.ts'
 import type { SyncBody } from '../../../api/src/routes/agent.ts'
 import { engineCommand } from './engine.ts'
 import { hostStat } from './host.ts'
 import { Icecast } from './icecast.ts'
 import { inspect } from './inspect.ts'
+import { applyRecorders, extract, onSegment, pendingUploads, recorderReports, recorderServices, recordingOn, remoteSpace, remove, restoreUploads, storageError, tendRecorders, tendUploads, testStorage, type Upload, verify } from './archive.ts'
+import type { FromWorker, ToWorker, WorkerTarget } from './monitor.ts'
+import { Tracker } from './rules.ts'
 import { Service } from './service.ts'
 import { capLog, DATA, log, readJson, readText, sleep, Tail, writeAtomic } from './util.ts'
 
-const VERSION = '1.0.0'
+const VERSION = '2.0.0'
 const API = (process.env.ORCA_API_URL ?? 'http://127.0.0.1:8080').replace(/\/$/, '') + '/api/v1'
 const STATE = `${DATA}/agent/state.json`, QUEUE = `${DATA}/agent/queue.json`, TOKEN = `${DATA}/agent/token`
 mkdirSync(`${DATA}/agent`, { recursive: true }); mkdirSync(`${DATA}/cache`, { recursive: true }); mkdirSync(`${DATA}/web/files`, { recursive: true })
 cpSync('/usr/share/icecast2/web', `${DATA}/web`, { recursive: true })
 
 type Inst = { d: DesiredState['instances'][0]; svc: Service; ice: Icecast; report: InstanceReport | null; access: Tail; accessState: string; known: Map<string, string | null>; bytes: Map<string, number>; failures: number }
-type Stn = { d: DesiredState['stations'][0]; svc: Service; events: Tail; status: { sources: Record<string, { up: boolean; held: boolean }>; outputs: Record<string, string> } | null; upOutputs: Set<string>; since: Map<string, string>; forced: string }
-type Queue = Pick<SyncBody, 'events' | 'minutes' | 'hosts' | 'sessions' | 'results'>
+type Stn = { d: DesiredState['stations'][0]; svc: Service; events: Tail; status: { sources: Record<string, { up: boolean; held: boolean }>; outputs: Record<string, string> } | null; upOutputs: Set<string>; since: Map<string, string>; forced: string; tracker: Tracker }
+type Queue = Pick<SyncBody, 'events' | 'minutes' | 'hosts' | 'sessions' | 'results' | 'levels' | 'segments'> & { clips: { id: string; stationId: string; file: string; seconds: number }[]; uploads: Upload[] }
 
 const instances = new Map<string, Inst>(), stations = new Map<string, Stn>()
 let state = readJson<DesiredState | null>(STATE, null), applied = 0, applyError: string | null = null, failedRevision = 0, token = process.env.ORCA_NODE_TOKEN || (readText(TOKEN)?.trim() ?? '')
-const queue: Queue & { offsets: Record<string, { inode: number; offset: number }> } = { events: [], minutes: [], hosts: [], sessions: [], results: [], offsets: {}, ...readJson(QUEUE, {}) }
+const queue: Queue & { offsets: Record<string, { inode: number; offset: number }> } = { events: [], minutes: [], hosts: [], sessions: [], results: [], levels: [], segments: [], clips: [], uploads: [], offsets: {}, ...readJson(QUEUE, {}) }
+restoreUploads(queue.uploads)
 let dirty = false, seq = 0
 const event = (kind: string, d: Record<string, unknown> = {}, at = Date.now() / 1000) => { seq = Math.max(seq + 1, Date.now() * 1000); queue.events.push({ ...d, seq, at, kind }); dirty = true }
 const saveQueue = () => {
   // About a week without the API; the oldest statistics go first.
-  for (const k of ['events', 'minutes', 'hosts', 'sessions'] as const) if (queue[k].length > 200_000) (queue[k] as unknown[]).splice(0, queue[k].length - 200_000)
+  queue.uploads = pendingUploads()
+  for (const k of ['events', 'minutes', 'hosts', 'sessions', 'levels', 'segments'] as const) if (queue[k].length > 200_000) (queue[k] as unknown[]).splice(0, queue[k].length - 200_000)
   for (const i of instances.values()) queue.offsets[`i:${i.d.id}`] = i.access.saved
   for (const s of stations.values()) queue.offsets[`s:${s.d.id}`] = s.events.saved
   writeAtomic(QUEUE, JSON.stringify(queue)); dirty = false
@@ -116,9 +124,10 @@ async function checkPorts(id: string, xml: string): Promise<void> {
   const have = instances.get(id)?.svc.running ? ports(readText(`${instDir(id)}/icecast.xml`) ?? '') : new Set<number>()
   for (const p of ports(xml)) if (!have.has(p)) await new Promise<void>((resolve, reject) => { const s = createServer(); s.on('error', e => reject(new Error((e as NodeJS.ErrnoException).code === 'EACCES' ? `Port ${p} needs administrator rights, use 1024 or higher` : `Port ${p} is used by another program`))); s.listen(p, () => s.close(() => resolve())) })
 }
+const problem = (e: { kind: string; at: number }) => { const { kind, at, ...d } = e; event(kind, d, at) }
 function makeStation(d: DesiredState['stations'][0]): Stn {
   const dir = stnDir(d.id)
-  const s: Stn = { d, status: null, upOutputs: new Set(), since: new Map(), forced: '', events: new Tail(`${dir}/engine.log`, queue.offsets[`s:${d.id}`]), svc: new Service({ name: `engine:${d.id}`, kind: 'engine', id: d.id, pidFile: `${dir}/engine.pid.json`, logFile: `${dir}/engine.log`, command: () => ['liquidsoap', [`${dir}/engine.liq`]] }) }
+  const s: Stn = { d, status: null, upOutputs: new Set(), since: new Map(), forced: '', tracker: new Tracker(d.id, d.monitor.rules, problem), events: new Tail(`${dir}/engine.log`, queue.offsets[`s:${d.id}`]), svc: new Service({ name: `engine:${d.id}`, kind: 'engine', id: d.id, pidFile: `${dir}/engine.pid.json`, logFile: `${dir}/engine.log`, command: () => ['liquidsoap', [`${dir}/engine.liq`]] }) }
   s.svc.onRestart = () => { s.status = null; event('service-restart', { stationId: d.id, service: 'engine' }) }
   return s
 }
@@ -143,6 +152,7 @@ async function applyStation(d: DesiredState['stations'][0]): Promise<void> {
   for (const [id, list] of Object.entries(d.playlists)) { const t = list.filter(f => existsSync(f)).join('\n') + '\n'; if (readText(`${dir}/${id}.m3u`) !== t) writeAtomic(`${dir}/${id}.m3u`, t) }
   let s = stations.get(d.id)
   if (!s) { s = makeStation(d); stations.set(d.id, s) }
+  s.tracker.rules = d.monitor.rules
   const previous = readText(file)
   if (previous !== d.script || !s.svc.running) {
     s.d = d
@@ -182,13 +192,15 @@ async function apply(next: DesiredState): Promise<void> {
   const errors: string[] = [], attempt = async (f: () => Promise<void>) => { try { await f() } catch (e) { errors.push((e as Error).message); log((e as Error).message) } }
   await attempt(() => files(`${DATA}/web/files`, next.webFiles ?? []))
   // Engines of removed stations stop before their mounts disappear.
-  for (const [id, s] of stations) if (!next.stations.some(x => x.id === id)) { s.svc.wanted = false; await s.svc.stop(); stations.delete(id); delete queue.offsets[`s:${id}`]; rmSync(stnDir(id), { recursive: true, force: true }) }
+  for (const [id, s] of stations) if (!next.stations.some(x => x.id === id)) { s.svc.wanted = false; s.tracker.close(); await s.svc.stop(); stations.delete(id); delete queue.offsets[`s:${id}`]; rmSync(stnDir(id), { recursive: true, force: true }) }
   // Removed servers stop first: a new one may use the same port.
   for (const [id, i] of instances) if (!next.instances.some(x => x.id === id)) { i.svc.wanted = false; await i.svc.stop(); instances.delete(id); delete queue.offsets[`i:${id}`]; rmSync(instDir(id), { recursive: true, force: true }) }
   for (const d of next.instances) await attempt(() => applyInstance(d))
   // Several stations at a time: starting an engine is slow, but starting all at once would starve the ones on air.
   const todo = [...next.stations]
   await Promise.all(Array.from({ length: 3 }, async () => { for (let d = todo.shift(); d; d = todo.shift()) { const x = d; await attempt(() => applyStation(x)) } }))
+  await attempt(() => applyRecorders(next.stations.flatMap(d => d.recorders.map(r => ({ ...r, stationId: d.id }))), next.storage))
+  applyMonitors(next)
   applied = next.revision
   applyError = errors.length ? errors.join(' | ').slice(0, 1000) : null
   failedRevision = errors.length ? next.revision : 0
@@ -197,6 +209,56 @@ async function apply(next: DesiredState): Promise<void> {
   if (!errors.length) { state = next; writeAtomic(STATE, JSON.stringify(next)) }
   log(`Revision ${next.revision} ${errors.length ? 'applied with errors' : 'applied'}`)
 }
+
+// ---- listening to the stations -----------------------------------------------------------------
+
+type Pool = { w: Worker; monitors: MonitorReport[]; probes: ProbeReport[]; }
+const pool: Pool[] = []
+let frames: LevelFrame[] = [], monitored: DesiredState | null = null
+function startWorker(i: number): Pool {
+  const p: Pool = { w: new Worker(new URL('./monitor.ts', import.meta.url), { execArgv: ['--disable-warning=ExperimentalWarning'] }), monitors: [], probes: [] }
+  p.w.on('message', (m: FromWorker) => {
+    if (m.type === 'report') { p.monitors = m.monitors; p.probes = m.probes }
+    else if (m.type === 'event') problem(m.event)
+    else if (m.type === 'minutes') { queue.levels.push(...m.list); dirty = true }
+    else if (m.type === 'clip') { queue.clips.push({ id: m.id, stationId: m.stationId, file: m.file, seconds: m.seconds }); dirty = true }
+    else if (m.type === 'frames') { frames.push(...m.list); void pushFrames() }
+  })
+  p.w.on('error', e => log(`Monitor: ${(e as Error).message}`))
+  p.w.on('exit', () => { p.monitors = []; p.probes = []; setTimeout(() => { event('problems-reset', { scope: 'monitor' }); pool[i] = startWorker(i); if (monitored) applyMonitors(monitored) }, 2000) })
+  return p
+}
+/** Decoding runs in ffmpeg and measuring in worker threads, so the agent itself stays quick. */
+function applyMonitors(d: DesiredState): void {
+  monitored = d
+  const list: WorkerTarget[] = d.stations.filter(s => s.monitor.mount).map(s => ({ ...s.monitor, stationId: s.id })), want = Math.max(1, Math.min(cpus().length - 1, Math.ceil(list.length / 25)))
+  while (pool.length < want) pool.push(startWorker(pool.length))
+  pool.forEach((p, i) => {
+    const post = (m: ToWorker) => p.w.postMessage(m)
+    post({ type: 'targets', list: list.filter((_, n) => n % pool.length === i) })
+    post({ type: 'probes', list: d.probes.filter((_, n) => n % pool.length === i), seconds: d.probeSeconds })
+  })
+}
+let pushing = false
+async function pushFrames(): Promise<void> {
+  if (pushing) return
+  pushing = true
+  try { while (frames.length) { const list = frames.splice(0); await call('/agent/levels', { method: 'POST', body: JSON.stringify({ frames: list }) }, 3000) } } catch { frames = [] } finally { pushing = false }
+}
+/** Sends a finished file to the API. */
+async function upload(id: string, file: string, query: Record<string, string>): Promise<void> {
+  const r = await fetch(`${API}/agent/clips/${id}?${new URLSearchParams(query)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file).size), Authorization: `Bearer ${token}` }, body: createReadStream(file) as any, duplex: 'half', signal: AbortSignal.timeout(1800_000) } as RequestInit)
+  if (!r.ok) throw new Error(`API answered ${r.status}`)
+}
+async function sendClips(): Promise<void> {
+  while (connected && queue.clips.length) {
+    const c = queue.clips[0]!
+    if (existsSync(c.file)) await upload(c.id, c.file, { stationId: c.stationId, seconds: String(c.seconds), kind: 'incident' })
+    rmSync(c.file, { force: true }); rmSync(c.file.replace(/mp3$/, 'raw'), { force: true })
+    queue.clips.shift(); dirty = true
+  }
+}
+onSegment(s => { queue.segments.push(s); dirty = true })
 
 // ---- measuring ------------------------------------------------------------------------------
 
@@ -218,6 +280,17 @@ function closeMinute(): void {
   }
   minute = m
 }
+/** The recorder and the monitor listen too, but they are not an audience. */
+async function ownListeners(i: Inst): Promise<void> {
+  await Promise.all(i.report!.mounts.map(async m => {
+    if (!m.listeners || !(m.mountName in i.d.publicMounts)) return
+    const own = pool.flatMap(p => p.monitors).filter(x => x.mountName === m.mountName && x.receiving && i.d.publicMounts[m.mountName]?.stationId === x.id).length + recordingOn(i.d.id, m.mountName)
+    // For small numbers one listener matters, so they are counted one by one.
+    const real = m.listeners <= 30 ? await i.ice.listeners(m.mountName).then(l => l.length, () => null) : null
+    const less = m.listeners - (real ?? Math.max(0, m.listeners - own))
+    m.listeners -= less; m.listenerPeak = Math.max(m.listeners, m.listenerPeak - own); i.report!.listeners -= less
+  }))
+}
 async function measure(): Promise<void> {
   host = hostStat(); hosts.push(host)
   writeFileSync(`${DATA}/agent/alive`, '')
@@ -228,6 +301,7 @@ async function measure(): Promise<void> {
       // Running but silent for half a minute: a hung server does not come back on its own.
       if (++i.failures >= 6 && i.svc.running && !applying) { i.failures = 0; log(`${i.svc.name}: does not answer, restarting`); event('service-restart', { instanceId: i.d.id, service: i.svc.name, reason: 'no-answer' }); await i.svc.stop() }
     }
+    if (i.report) await ownListeners(i)
     const seen = new Map((i.report?.mounts ?? []).map(m => [m.mountName, m]))
     for (const [name, info] of Object.entries(i.d.publicMounts)) {
       const m = seen.get(name), key = `${i.d.id}|${name}`
@@ -260,6 +334,14 @@ async function measure(): Promise<void> {
       await applyForced(s)
     } catch { s.status = null }
   }))
+  for (const s of stations.values()) if (!s.svc.busy) {
+    // What the first output plays tells whether the station is on air and on which source.
+    const first = s.d.outputs.map(o => s.status?.outputs[o]).find(v => v !== undefined), on = first && first !== '?' ? first : '', known = s.d.monitor.order.length > 0 && Date.now() - s.svc.since > 20_000
+    s.tracker.check('offline', known && !on)
+    s.tracker.check('backup', known && !!on && on !== s.d.monitor.order[0] && s.d.monitor.order.length > 1 && !JSON.parse(s.forced || '{}')[s.d.outputs[0]!])
+  }
+  if (!applying) tendRecorders((id, mount) => !!instances.get(id)?.report?.mounts.some(m => m.mountName === mount && m.online), host.diskTotalBytes > 0 && host.diskUsedBytes / host.diskTotalBytes > 0.97)
+  void tendUploads(); void sendClips().catch(e => log(`Recording: ${(e as Error).message}`))
 }
 const started = Date.now()
 
@@ -297,7 +379,7 @@ const stnOf = (a: any) => { const s = stations.get(a.stationId); if (!s) throw n
 const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   'instance.reload': async a => { instOf(a).svc.signal('SIGHUP') },
   service: async a => {
-    const svc = [...instances.values(), ...stations.values()].map(x => x.svc).find(s => a.id ? s.id === a.id : s.name === a.name)
+    const svc = [...[...instances.values(), ...stations.values()].map(x => x.svc), ...recorderServices()].find(s => a.id ? s.id === a.id : s.name === a.name)
     if (!svc) throw new Error('Unknown service')
     if (a.action !== 'start') { await svc.stop() }
     svc.wanted = a.action !== 'stop'; svc.failedAt = []; svc.nextTry = 0
@@ -327,6 +409,10 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   },
   'engine.meta': async a => void await engineCommand(socketOf(stnOf(a)), `orca.meta ${JSON.stringify({ artist: a.artist, title: a.title })}`),
   'engine.release': async a => void await engineCommand(socketOf(stnOf(a)), `orca.release ${a.sourceId}`),
+  'archive.extract': async a => { const r = await extract(a); try { await upload(a.clipId, r.file, { stationId: a.stationId, kind: 'clip', ext: r.ext }) } finally { rmSync(r.file, { force: true }) } },
+  'archive.delete': async a => remove(a.files),
+  'archive.verify': async a => verify(a.files),
+  'archive.test-storage': async a => testStorage(a.storage),
   inspect: a => inspect(a.url, a.allowPrivate === true),
 }
 async function execute(c: { id: string; kind: string; args: unknown }): Promise<void> {
@@ -349,17 +435,19 @@ const call = async (path: string, init: RequestInit = {}, ms = 15_000) => {
   return r.json() as Promise<any>
 }
 async function sync(): Promise<void> {
-  const part = { events: queue.events.slice(0, 500), minutes: queue.minutes.slice(0, 2000), hosts: queue.hosts.slice(0, 200), sessions: queue.sessions.slice(0, 2000), results: queue.results.slice() }
+  const part = { events: queue.events.slice(0, 500), minutes: queue.minutes.slice(0, 2000), hosts: queue.hosts.slice(0, 200), sessions: queue.sessions.slice(0, 2000), results: queue.results.slice(), levels: queue.levels.slice(0, 500), segments: queue.segments.slice(0, 500) }
   const body: SyncBody = {
     agentVersion: VERSION, appliedRevision: applied, applyError, failedRevision, ...part,
     report: {
       host, instances: [...instances.values()].map(i => i.report ?? { id: i.d.id, online: false, version: null, startedAt: null, listeners: 0, clients: 0, sources: 0, listenerConnections: 0, sourceConnections: 0, bandwidthOutBps: 0, bandwidthInBps: 0, mounts: [] }),
-      services: [...[...instances.values()].map(i => ({ ...i.svc.report(), connections: i.report?.clients ?? null })), ...[...stations.values()].map(s => s.svc.report()), { name: 'agent', kind: 'agent', id: null, status: 'running', since: new Date(started).toISOString(), restarts: 0, cpuPercent: null, memoryBytes: process.memoryUsage.rss(), openFiles: null, connections: null }],
-      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { ...v, since: s.since.get(id) ?? null, lastError: null }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])) })),
+      services: [...[...instances.values()].map(i => ({ ...i.svc.report(), connections: i.report?.clients ?? null })), ...[...stations.values()].map(s => s.svc.report()), ...recorderServices().map(s => s.report()), { name: 'agent', kind: 'agent', id: null, status: 'running', since: new Date(started).toISOString(), restarts: 0, cpuPercent: null, memoryBytes: process.memoryUsage.rss(), openFiles: null, connections: null }],
+      monitors: pool.flatMap(p => p.monitors), probes: pool.flatMap(p => p.probes), storage: { error: storageError, waiting: pendingUploads().length, ...(remoteSpace ?? { totalBytes: null, freeBytes: null }) },
+      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { ...v, since: s.since.get(id) ?? null, lastError: null }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])), recorders: recorderReports(s.d.id) })),
     },
   }
   const r = await call('/agent/sync', { method: 'POST', body: JSON.stringify(body) })
-  for (const k of ['events', 'minutes', 'hosts', 'sessions', 'results'] as const) if (part[k].length) { (queue[k] as unknown[]).splice(0, part[k].length); dirty = true }
+  for (const k of ['events', 'minutes', 'hosts', 'sessions', 'results', 'levels', 'segments'] as const) if (part[k].length) { (queue[k] as unknown[]).splice(0, part[k].length); dirty = true }
+  if (r.watch?.length) for (const p of pool) p.w.postMessage({ type: 'watch', stationIds: r.watch, until: Date.now() + 6000 } satisfies ToWorker)
   if (!connected) { connected = true; log('The API is back') }
   if (r.state) {
     // Switching a source by hand must not wait for another station to start.
@@ -389,6 +477,8 @@ async function every(ms: number, f: () => Promise<void> | void): Promise<never> 
 // ---- start ----------------------------------------------------------------------------------------
 
 log(`Agent ${VERSION} starting`)
+// Problems noticed before a restart are looked for again from the beginning.
+event('problems-reset', { scope: 'all' })
 // The last known settings start at once, without waiting for the API.
 if (state) { applying = apply(state).finally(() => { applying = null }); await applying }
 while (!token) {
