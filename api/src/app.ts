@@ -18,6 +18,9 @@ import docs, { loadDocs } from './routes/docs.ts'
 import playout from './routes/playout.ts'
 import publicRoutes from './routes/public.ts'
 import monitoring from './routes/monitoring.ts'
+import programme from './routes/programme.ts'
+import content from './routes/content.ts'
+import pages from './routes/pages.ts'
 import archive, { shares } from './routes/archive.ts'
 
 export async function buildApp(): Promise<App> {
@@ -52,12 +55,13 @@ export async function buildApp(): Promise<App> {
     return rep.code(500).send({ error: { code: 'internal_error', message: 'Internal error' } })
   })
 
-  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive]) await api.register(r) }, { prefix: '/api/v1' })
+  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive, programme, content]) await api.register(r) }, { prefix: '/api/v1' })
   await app.register(publicRoutes)
   await app.register(shares)
+  await app.register(pages)
   app.get('/api/v1/openapi.json', { config: { perm: 'any' }, schema: { hide: true } }, async () => app.swagger())
   // Modules of later versions: the interface shows "coming soon".
-  for (const p of ['audience', 'reports', 'plans', 'invoices', 'campaigns', 'tickets', 'costs', 'balancer', 'intelligence', 'signal-dna', 'digital-twin', 'observatory'])
+  for (const p of ['plans', 'invoices', 'campaigns', 'tickets', 'costs', 'balancer', 'intelligence', 'signal-dna', 'digital-twin', 'observatory'])
     app.all(`/api/v1/${p}`, { config: { perm: 'any' }, schema: { hide: true } }, () => { throw new ApiError(501, 'not_available', 'This module comes in a later version') })
   await app.ready()
   return app

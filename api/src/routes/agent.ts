@@ -7,10 +7,12 @@ import { q, one, type Row } from '../db.ts'
 import { newToken, sha256, derive } from '../crypto.ts'
 import { ApiError, notFound } from '../errors.ts'
 import { playoutLeads, publish } from '../playout.ts'
-import { addEvent, bus, watchedStations, instanceReport, live, setNowPlaying, type NodeReport } from '../live.ts'
+import { addEvent, bus, watchedStations, instanceReport, live, nowPlaying, setNowPlaying, type NodeReport, type TrackDetail } from '../live.ts'
 import { desiredState } from '../compile.ts'
-import { lookup, playerOf } from '../geo.ts'
+import { deviceOf, geoAvailable, geoPath, lookup, playerOf } from '../geo.ts'
 import { mediaPath } from '../media.ts'
+import { env } from '../env.ts'
+import { metadataOf, offer } from '../metadata.ts'
 import { MIME, storeClip } from '../clips.ts'
 import { agentProblem, recordGap } from '../incidents.ts'
 import type { LevelFrame, LevelMinute, SegmentReport } from '../monitoring.ts'
@@ -64,11 +66,12 @@ export default async function (app: App) {
     if (b.sessions.length) {
       const rows = b.sessions.map(s => {
         const ended = new Date(s.endedAt)
-        return { i: s.instanceId, st: s.stationId, m: s.mountName, a: new Date(ended.getTime() - s.duration * 1000), b: ended, d: s.duration, ip: s.ip, h: createHmac('sha256', hashKey).update(`${s.ip}|${s.userAgent}`).digest('base64url').slice(0, 22), c: lookup(s.ip).country, p: playerOf(s.userAgent), ua: s.userAgent?.slice(0, 500), r: s.referer?.slice(0, 500), u: s.username, o: s.bytesOut, k: s.codec, br: s.bitrate, x: sha256(JSON.stringify([s.instanceId, s.mountName, s.endedAt, s.ip, s.userAgent, s.duration, s.bytesOut])) }
+        return { i: s.instanceId, st: s.stationId, m: s.mountName, a: new Date(ended.getTime() - s.duration * 1000), b: ended, d: s.duration, ip: s.ip, h: createHmac('sha256', hashKey).update(`${s.ip}|${s.userAgent}`).digest('base64url').slice(0, 22), c: lookup(s.ip).country, rg: lookup(s.ip).region, ct: lookup(s.ip).city, dv: deviceOf(s.userAgent).device, os: deviceOf(s.userAgent).os, bt: deviceOf(s.userAgent).bot, p: playerOf(s.userAgent), ua: s.userAgent?.slice(0, 500), r: s.referer?.slice(0, 500), u: s.username, o: s.bytesOut, k: s.codec, br: s.bitrate, x: sha256(JSON.stringify([s.instanceId, s.mountName, s.endedAt, s.ip, s.userAgent, s.duration, s.bytesOut])) }
       })
-      await q(`insert into listener_sessions(instance_id,station_id,mount_name,started_at,ended_at,duration,ip,listener_hash,country,player,user_agent,referer,username,bytes_out,codec,bitrate,dedupe)
-        select i.id,s.id,x.m,x.a,x.b,x.d,x.ip,x.h,x.c,x.p,x.ua,x.r,x.u,x.o,x.k,x.br,x.x from jsonb_to_recordset($1::jsonb) x(i uuid,st uuid,m text,a timestamptz,b timestamptz,d int,ip text,h text,c text,p text,ua text,r text,u text,o bigint,k text,br int,x text)
+      await q(`insert into listener_sessions(instance_id,station_id,mount_name,started_at,ended_at,duration,ip,listener_hash,country,player,user_agent,referer,username,bytes_out,codec,bitrate,dedupe,region,city,device,os,bot)
+        select i.id,s.id,x.m,x.a,x.b,x.d,x.ip,x.h,x.c,x.p,x.ua,x.r,x.u,x.o,x.k,x.br,x.x,x.rg,x.ct,x.dv,x.os,x.bt from jsonb_to_recordset($1::jsonb) x(i uuid,st uuid,m text,a timestamptz,b timestamptz,d int,ip text,h text,c text,p text,ua text,r text,u text,o bigint,k text,br int,x text,rg text,ct text,dv text,os text,bt boolean)
         join instances i on i.id=x.i and i.node_id=$2 left join stations s on s.id=x.st on conflict do nothing`, [JSON.stringify(rows), n.id])
+      for (const r of rows) if (r.st && !r.bt) bus.emit('listener-session', { stationId: r.st, visitor: r.h, seconds: r.d, country: r.c, player: r.p })
     }
     if (b.levels.length) await q(`insert into levels select s.id, x.bucket, x.lufs, x.peak, x."lufsAvg", x."peakMax", x."silentSeconds", x."badSeconds", x.seconds, x."bitrateKbps"
         from jsonb_to_recordset($1::jsonb) x(bucket timestamptz, "stationId" uuid, lufs real[], peak real[], "lufsAvg" real, "peakMax" real, "silentSeconds" int, "badSeconds" int, seconds int, "bitrateKbps" int) join stations s on s.id=x."stationId" and s.node_id=$2 on conflict do nothing`, [JSON.stringify(b.levels), n.id])
@@ -114,6 +117,7 @@ export default async function (app: App) {
       return { ok: true }
     })
   })
+  app.get('/agent/media/geo', { ...pub, schema: { hide: true } }, async (req, rep) => { await nodeOf(req); if (!geoAvailable()) throw notFound(); rep.type('application/octet-stream'); return rep.send(createReadStream(geoPath)) })
   app.get('/agent/media/:id', { ...pub, schema: { hide: true, params: Id } }, async (req, rep) => {
     const n = await nodeOf(req)
     const m = await one('select m.* from media_files m left join stations s on s.id=m.station_id where m.id=$1 and (m.station_id is null or s.node_id=$2)', [req.params.id, n.id])
@@ -122,6 +126,9 @@ export default async function (app: App) {
     return rep.send(createReadStream(mediaPath(m.id)))
   })
 }
+
+/** The last song the AutoDJ of each station has started. */
+const playing = new Map<string, { at: number; title: string; detail: TrackDetail & { artworkUrl?: string } }>()
 
 async function onEvent(n: Row, e: SyncBody['events'][number]) {
   const time = new Date(e.at * 1000), stationId = known(e.stationId), instanceId = known(e.instanceId), str = (k: string) => typeof e[k] === 'string' ? (e[k] as string).slice(0, 500) : ''
@@ -145,9 +152,29 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       if (!stationId || !title) return
       const outs = await q('select id, instance_id, mount_name from outputs where station_id=$1 and enabled order by position', [stationId])
       if (outs[0]?.id !== e.output || await playoutLeads(stationId)) return
-      await setNowPlaying(stationId, artist, title, null, time, outs.reduce((s, o) => s + (instanceReport(o.instance_id)?.mounts.find(m => m.mountName === o.mount_name)?.listeners ?? 0), 0))
+      const st = (await one('select * from stations where id=$1', [stationId]))!
+      // The engine shows the name of the station while nothing has a title. That is not a song.
+      if (!artist && title === st.name) return
+      const listeners = outs.reduce((s, o) => s + (instanceReport(o.instance_id)?.mounts.find(m => m.mountName === o.mount_name)?.listeners ?? 0), 0)
+      const song = playing.get(stationId), stream = metadataOf(st).inputs.find(i => i.type === 'icy')
+      // A song of the AutoDJ is known in detail from the library.
+      const known = song && time.getTime() - song.at < 20e3 && song.title === title ? song.detail : {}
+      if (stream) await offer(st, stream.id, { artist, title, ...known }, time, listeners)
       return
     }
+    case 'dj-track': {
+      const f = stationId && await one("select m.*, s.slug, s.data sdata from media_files m join stations s on s.id=m.station_id where m.id=$1 and s.id=$2", [known(e.trackId), stationId]), by = str('by')
+      if (!f) return
+      if (by.startsWith('request:')) await q("update song_requests set status='played' where id=$1", [known(by.slice(8))])
+      const title = f.meta.title ?? f.name.replace(/\.[^.]+$/, '')
+      const detail = { album: f.meta.album ?? null, year: f.meta.year ?? null, isrc: f.meta.isrc ?? null, durationMs: f.meta.seconds ? Math.round(f.meta.seconds * 1000) : null, fileId: f.id as string, ...(f.meta.hasArtwork ? { artworkUrl: `${env.publicUrl}/api/v1/public/stations/${f.slug}/artwork/${f.id}` } : {}) }
+      playing.set(stationId!, { at: time.getTime(), title, detail })
+      // The title may have come a moment earlier than this message.
+      const n = nowPlaying.get(stationId!)
+      if (n && n.title === title && time.getTime() - Date.parse(n.startedAt) < 20e3) await setNowPlaying(stationId!, n.artist, n.title, 'artworkUrl' in detail ? detail.artworkUrl ?? null : null, time, null, detail)
+      return
+    }
+    case 'insert-start': case 'insert-end': bus.emit(e.kind, { stationId, id: str('id') || null, at: time }); return
     case 'source-held': return addEvent({ ...base, type: 'source-held', detail: { source: (await one('select data from sources where id=$1', [known(e.source)]))?.data.name ?? '' } })
     case 'source-connect': case 'source-disconnect': {
       const sid = known(e.sourceId)

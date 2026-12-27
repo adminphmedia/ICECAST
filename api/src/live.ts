@@ -14,7 +14,9 @@ export type InstanceReport = {
 }
 export type Service = { name: string; kind: 'icecast' | 'engine' | 'recorder' | 'agent'; status: 'running' | 'stopped' | 'failed' | 'starting'; since: string | null; restarts: number; cpuPercent: number | null; memoryBytes: number | null; openFiles: number | null; connections: number | null; id: string | null }
 export type HostStat = { cpuPercent: number; loadAverage: number; memoryUsedBytes: number; memoryTotalBytes: number; diskUsedBytes: number; diskTotalBytes: number; netOutBps: number; netInBps: number; netErrors: number; openFiles: number; connections: number }
-export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null }>; outputs: Record<string, { source: string; up: boolean }>; recorders: { point: 'input' | 'output'; running: boolean; lastSegmentAt: string | null }[] }
+export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null }>; outputs: Record<string, { source: string; up: boolean }>; recorders: { point: 'input' | 'output'; running: boolean; lastSegmentAt: string | null }[]
+  dj?: { now: DjItem | null; next: DjItem[] } }
+export type DjItem = { id: string; trackId: string; playlistId: string | null; artist: string | null; title: string; seconds: number; playAt: number; music: boolean; by: string | null }
 export type NodeReport = { host: HostStat; services: Service[]; instances: InstanceReport[]; stations: StationReport[]; monitors: MonitorReport[]; probes: ProbeReport[]; storage: { error: string | null; waiting: number; totalBytes: number | null; freeBytes: number | null } }
 
 export const live = new Map<string, NodeReport & { at: number }>()
@@ -43,7 +45,7 @@ export function probeReports(stationId: string): (ProbeReport & { nodeId: string
 
 export type NowPlaying = { artist: string | null; title: string; artworkUrl: string | null; startedAt: string } & TrackDetail
 /** Known only when a playout program sends it. */
-export type TrackDetail = { album?: string | null; year?: number | null; isrc?: string | null; kind?: string | null; durationMs?: number | null }
+export type TrackDetail = { album?: string | null; year?: number | null; isrc?: string | null; kind?: string | null; durationMs?: number | null; /** File of the library, when the AutoDJ plays it. */ fileId?: string | null }
 export const nowPlaying = new Map<string, NowPlaying>()
 
 export async function loadNowPlaying(): Promise<void> {
@@ -58,13 +60,13 @@ export async function setNowPlaying(stationId: string, artist: string | null, ti
     const next = { ...prev, ...detail, artworkUrl: artworkUrl ?? prev.artworkUrl }
     if (JSON.stringify(next) === JSON.stringify(prev)) return
     nowPlaying.set(stationId, next)
-    if (next.artworkUrl !== prev.artworkUrl) await q('update tracks set artwork_url=$2 where id=(select id from tracks where station_id=$1 order by time desc limit 1) and title=$3', [stationId, next.artworkUrl, title])
+    if (next.artworkUrl !== prev.artworkUrl || next.fileId !== prev.fileId) await q('update tracks set artwork_url=$2, file_id=coalesce($4,file_id) where id=(select id from tracks where station_id=$1 order by time desc limit 1) and title=$3', [stationId, next.artworkUrl, title, next.fileId ?? null])
     bus.emit('track', { stationId, ...next })
     return
   }
   const now: NowPlaying = { artist: artist || null, title, artworkUrl, startedAt: at.toISOString(), ...detail }
   nowPlaying.set(stationId, now)
-  await q('insert into tracks(station_id,time,artist,title,artwork_url,listeners) values ($1,$2,$3,$4,$5,$6)', [stationId, at, now.artist, title, artworkUrl, listeners])
+  await q('insert into tracks(station_id,time,artist,title,artwork_url,listeners,file_id) values ($1,$2,$3,$4,$5,$6,$7)', [stationId, at, now.artist, title, artworkUrl, listeners, detail.fileId ?? null])
   bus.emit('track', { stationId, ...now })
 }
 

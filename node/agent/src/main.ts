@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { loadGeo, setGates, startGate } from './gate.ts'
 import type { DesiredState } from '../../../api/src/compile.ts'
 import type { InstanceReport, StationReport } from '../../../api/src/live.ts'
 import type { LevelFrame, MonitorReport, ProbeReport } from '../../../api/src/monitoring.ts'
@@ -14,18 +15,21 @@ import { Icecast } from './icecast.ts'
 import { inspect } from './inspect.ts'
 import { applyRecorders, extract, onSegment, pendingUploads, recorderReports, recorderServices, recordingOn, remoteSpace, remove, restoreUploads, storageError, tendRecorders, tendUploads, testStorage, type Upload, verify } from './archive.ts'
 import type { FromWorker, ToWorker, WorkerTarget } from './monitor.ts'
+import { Dj, type Item } from './dj.ts'
+import { hlsClean, hlsEnded, hlsRequest, hlsStat } from './hls.ts'
 import { Tracker } from './rules.ts'
 import { Service } from './service.ts'
+import { analyse, checkScript } from './analyse.ts'
 import { capLog, DATA, log, readJson, readText, sleep, Tail, writeAtomic } from './util.ts'
 
-const VERSION = '2.0.0'
+const VERSION = '3.0.0'
 const API = (process.env.ORCA_API_URL ?? 'http://127.0.0.1:8080').replace(/\/$/, '') + '/api/v1'
 const STATE = `${DATA}/agent/state.json`, QUEUE = `${DATA}/agent/queue.json`, TOKEN = `${DATA}/agent/token`
 mkdirSync(`${DATA}/agent`, { recursive: true }); mkdirSync(`${DATA}/cache`, { recursive: true }); mkdirSync(`${DATA}/web/files`, { recursive: true })
 cpSync('/usr/share/icecast2/web', `${DATA}/web`, { recursive: true })
 
 type Inst = { d: DesiredState['instances'][0]; svc: Service; ice: Icecast; report: InstanceReport | null; access: Tail; accessState: string; known: Map<string, string | null>; bytes: Map<string, number>; failures: number }
-type Stn = { d: DesiredState['stations'][0]; svc: Service; events: Tail; status: { sources: Record<string, { up: boolean; held: boolean }>; outputs: Record<string, string> } | null; upOutputs: Set<string>; since: Map<string, string>; forced: string; tracker: Tracker }
+type Stn = { d: DesiredState['stations'][0]; svc: Service; events: Tail; status: { sources: Record<string, { up: boolean; held: boolean }>; outputs: Record<string, string>; queues?: Record<string, number> } | null; dj: Dj | null; sent: Item[]; allowed: string; onAir: string; upOutputs: Set<string>; since: Map<string, string>; forced: string; tracker: Tracker }
 type Queue = Pick<SyncBody, 'events' | 'minutes' | 'hosts' | 'sessions' | 'results' | 'levels' | 'segments'> & { clips: { id: string; stationId: string; file: string; seconds: number }[]; uploads: Upload[] }
 
 const instances = new Map<string, Inst>(), stations = new Map<string, Stn>()
@@ -112,9 +116,10 @@ async function download(id: string, sha: string, file: string): Promise<void> {
   if (createHash('sha256').update(b).digest('hex') !== sha) throw new Error(`Audio file ${id} arrived damaged`)
   writeAtomic(file, b, 0o644)
 }
-async function files(dir: string, want: { id: string; sha256: string; ext: string }[]): Promise<void> {
+async function files(dir: string, want: { id: string; sha256: string; ext: string }[], keepRest = false): Promise<void> {
   mkdirSync(dir, { recursive: true })
   for (const m of want) await download(m.id, m.sha256, `${dir}/${m.id}${m.ext}`)
+  if (keepRest) return
   const keep = new Set(want.map(m => m.id + m.ext))
   for (const f of readdirSync(dir)) if (!keep.has(f)) rmSync(`${dir}/${f}`)
 }
@@ -127,8 +132,8 @@ async function checkPorts(id: string, xml: string): Promise<void> {
 const problem = (e: { kind: string; at: number }) => { const { kind, at, ...d } = e; event(kind, d, at) }
 function makeStation(d: DesiredState['stations'][0]): Stn {
   const dir = stnDir(d.id)
-  const s: Stn = { d, status: null, upOutputs: new Set(), since: new Map(), forced: '', tracker: new Tracker(d.id, d.monitor.rules, problem), events: new Tail(`${dir}/engine.log`, queue.offsets[`s:${d.id}`]), svc: new Service({ name: `engine:${d.id}`, kind: 'engine', id: d.id, pidFile: `${dir}/engine.pid.json`, logFile: `${dir}/engine.log`, command: () => ['liquidsoap', [`${dir}/engine.liq`]] }) }
-  s.svc.onRestart = () => { s.status = null; event('service-restart', { stationId: d.id, service: 'engine' }) }
+  const s: Stn = { d, dj: null, sent: [], allowed: '', onAir: '', status: null, upOutputs: new Set(), since: new Map(), forced: '', tracker: new Tracker(d.id, d.monitor.rules, problem), events: new Tail(`${dir}/engine.log`, queue.offsets[`s:${d.id}`]), svc: new Service({ name: `engine:${d.id}`, kind: 'engine', id: d.id, pidFile: `${dir}/engine.pid.json`, logFile: `${dir}/engine.log`, command: () => ['liquidsoap', [`${dir}/engine.liq`]] }) }
+  s.svc.onRestart = () => { s.status = null; s.sent = []; s.allowed = ''; event('service-restart', { stationId: d.id, service: 'engine' }) }
   return s
 }
 const socketOf = (s: Stn) => s.svc.socket
@@ -136,12 +141,48 @@ const socketOf = (s: Stn) => s.svc.socket
 /** Manual selections from the newest settings, also while older settings are still being deployed. */
 const forced = new Map<string, DesiredState['stations'][0]['forced']>()
 async function applyForced(s: Stn): Promise<void> {
-  const now = Date.now(), pick = (o: string) => (forced.get(s.d.id) ?? s.d.forced).filter(f => (f.outputId === o || f.outputId === null) && (!f.untilAt || Date.parse(f.untilAt) > now)).at(-1)?.sourceId ?? ''
+  const now = Date.now(), pick = (o: string) => (forced.get(s.d.id) ?? s.d.forced).filter(f => (f.outputId === o || f.outputId === null) && (!f.untilAt || Date.parse(f.untilAt) > now)).at(-1)?.sourceId
+    // A choice by hand comes before the programme.
+    ?? s.d.plan?.findLast(p => p.sourceId && (!p.outputIds || p.outputIds.includes(o)) && Date.parse(p.from) <= now && Date.parse(p.to) > now)?.sourceId ?? ''
   const want = Object.fromEntries(s.d.outputs.map(o => [o, pick(o)])), key = JSON.stringify(want)
   if (key === s.forced) return
   for (const [o, v] of Object.entries(want)) writeAtomic(`${stnDir(s.d.id)}/forced-${o}`, v)
   if (s.svc.running && s.status) for (const [o, v] of Object.entries(want)) await engineCommand(socketOf(s), `orca.force ${o} ${v || '-'}`)
   s.forced = key
+}
+/** Presenters whose time has come may broadcast, the others may not. */
+async function applyWindows(s: Stn): Promise<void> {
+  const now = Date.now(), want = Object.fromEntries(Object.entries(s.d.windows ?? {}).map(([id, w]) => [id, w.some(x => Date.parse(x.from) <= now && Date.parse(x.to) > now)])), key = JSON.stringify(want)
+  if (key === s.allowed || !s.status) return
+  for (const [id, on] of Object.entries(want)) await engineCommand(socketOf(s), `orca.allow ${id} ${on ? 1 : 0}`)
+  s.allowed = key
+}
+/** Keeps one song waiting in the engine; the rest of the queue can still be changed. */
+async function tendDj(s: Stn): Promise<void> {
+  if (!s.dj || !s.status || s.svc.busy) return
+  const id = s.dj.d.sourceId, now = Date.now()
+  s.dj.fill(now)
+  const push = async (i: Item) => { s.sent = [...s.sent.slice(-9), i]; await engineCommand(socketOf(s), `orca.push ${id} ${s.dj!.uri(i, stnDir(s.d.id))}`) }
+  const urgent = s.onAir === id ? s.dj.urgent(now) : null
+  if (urgent && !s.sent.some(i => i.force && i.playlistId === urgent.playlistId && now - i.playAt < 120e3)) {
+    ;(await recall(s)).upcoming.unshift(urgent)
+    return
+  }
+  // A jingle is over before the next song would be ready, so another one waits behind it.
+  const waiting = s.status.queues?.[id] ?? 1
+  if (waiting < 1 || (waiting < 2 && (s.sent.at(-1)?.seconds ?? 60) < 10)) { const i = s.dj.take(); if (i) { if (s.status.queues) s.status.queues[id] = waiting + 1; await push(i) } }
+  // The song before it is cut short once the urgent one waits as the next.
+  const next = s.sent.at(-1)
+  if (next?.force && s.dj.now?.id !== next.id && now - next.playAt < 60e3) { await engineCommand(socketOf(s), `orca.skip ${id}`) }
+}
+/** Songs handed over to the engine that have not started yet. */
+function pending(s: Stn): Item[] { const i = s.sent.findIndex(x => x.id === s.dj?.now?.id); return i < 0 ? s.sent.filter(x => !s.dj?.history.some(h => h.trackId === x.trackId && h.at >= x.playAt - 60e3)) : s.sent.slice(i + 1) }
+/** Takes them back, so that the list can be changed from its very first song. */
+async function recall(s: Stn): Promise<Dj> {
+  if (!s.dj) throw new Error('The station has no AutoDJ')
+  const back = pending(s)
+  if (back.length) { await engineCommand(socketOf(s), `orca.flush ${s.dj.d.sourceId}`); s.sent = s.sent.filter(i => !back.includes(i)); s.dj.upcoming.unshift(...back); if (s.status?.queues) s.status.queues[s.dj.d.sourceId] = 0 }
+  return s.dj
 }
 async function applyStation(d: DesiredState['stations'][0]): Promise<void> {
   const dir = stnDir(d.id), file = `${dir}/engine.liq`
@@ -153,6 +194,7 @@ async function applyStation(d: DesiredState['stations'][0]): Promise<void> {
   let s = stations.get(d.id)
   if (!s) { s = makeStation(d); stations.set(d.id, s) }
   s.tracker.rules = d.monitor.rules
+  if (!d.dj) s.dj = null; else if (s.dj) s.dj.set(d.dj, d.plan ?? []); else s.dj = new Dj(d.dj, d.plan ?? [], `${dir}/dj.json`)
   const previous = readText(file)
   if (previous !== d.script || !s.svc.running) {
     s.d = d
@@ -170,7 +212,7 @@ async function applyStation(d: DesiredState['stations'][0]): Promise<void> {
 /** Starts the new engine next to the running one. The old one stops only when the new one is ready to take over. */
 async function startEngine(s: Stn): Promise<void> {
   const old = { pid: s.svc.running ? s.svc.pid : 0, socket: s.svc.socket, since: s.svc.since }, log0 = `${stnDir(s.d.id)}/engine.log`, size = existsSync(log0) ? statSync(log0).size : 0
-  s.status = null
+  s.status = null; s.sent = []; s.allowed = ''
   s.svc.busy = true
   try {
     s.svc.start()
@@ -191,6 +233,9 @@ let applying: Promise<void> | null = null
 async function apply(next: DesiredState): Promise<void> {
   const errors: string[] = [], attempt = async (f: () => Promise<void>) => { try { await f() } catch (e) { errors.push((e as Error).message); log((e as Error).message) } }
   await attempt(() => files(`${DATA}/web/files`, next.webFiles ?? []))
+  setGates(next.gates ?? {})
+  if (next.geo) await attempt(async () => { const f = `${DATA}/geo-${next.geo!.slice(0, 16)}.mmdb`; await download('geo', next.geo!, f); await loadGeo(f, next.geo!); for (const x of readdirSync(DATA)) if (/^geo-.*\.mmdb$/.test(x) && !f.endsWith(x)) rmSync(`${DATA}/${x}`) })
+  hlsClean(new Set(next.stations.flatMap(d => (d.hls ?? []).map(h => h.mountName))))
   // Engines of removed stations stop before their mounts disappear.
   for (const [id, s] of stations) if (!next.stations.some(x => x.id === id)) { s.svc.wanted = false; s.tracker.close(); await s.svc.stop(); stations.delete(id); delete queue.offsets[`s:${id}`]; rmSync(stnDir(id), { recursive: true, force: true }) }
   // Removed servers stop first: a new one may use the same port.
@@ -302,6 +347,11 @@ async function measure(): Promise<void> {
       if (++i.failures >= 6 && i.svc.running && !applying) { i.failures = 0; log(`${i.svc.name}: does not answer, restarting`); event('service-restart', { instanceId: i.d.id, service: i.svc.name, reason: 'no-answer' }); await i.svc.stop() }
     }
     if (i.report) await ownListeners(i)
+    if (i.report) for (const h of [...stations.values()].flatMap(s => s.d.hls ?? [])) if (h.instanceId === i.d.id) {
+      const m = hlsStat(h), info = i.d.publicMounts[h.mountName]
+      if (m) { i.report.mounts.push(m); i.report.listeners += m.listeners }
+      for (const x of hlsEnded(h)) { queue.sessions.push({ instanceId: i.d.id, mountName: h.mountName, stationId: info?.stationId ?? null, codec: 'aac', bitrate: h.bitrateKbps, endedAt: new Date(x.endedAt).toISOString(), duration: x.duration, ip: x.ip, username: null, userAgent: x.userAgent, referer: x.referer, bytesOut: x.bytesOut }); dirty = true }
+    }
     const seen = new Map((i.report?.mounts ?? []).map(m => [m.mountName, m]))
     for (const [name, info] of Object.entries(i.d.publicMounts)) {
       const m = seen.get(name), key = `${i.d.id}|${name}`
@@ -350,9 +400,12 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 function readAccess(i: Inst): void {
   for (const l of i.access.lines()) {
     const m = ACCESS.exec(l)
-    if (!m || m[4] !== 'GET' || m[6] !== '200') continue
+    if (!m || m[4] !== 'GET' || !['200', '206'].includes(m[6]!)) continue
     let mount: string
     try { mount = decodeURI(m[5]!.split('?')[0]!) } catch { continue }
+    const piece = /^(\/hls\/[^/]+)\/.*\.ts$/.exec(mount)
+    if (piece) { if (!/^ORCA-/.test(m[9]!)) hlsRequest(piece[1]!, Date.now(), m[1]!, m[9] === '-' ? null : m[9]!, m[8] === '-' ? null : m[8]!, Number(m[7])); continue }
+    if (m[6] !== '200') continue
     const info = i.d.publicMounts[mount], t = /^(\d+)\/(\w+)\/(\d+):(\d+):(\d+):(\d+) ([+-])(\d\d)(\d\d)$/.exec(m[3]!)
     if (!info || !t || /^ORCA-/.test(m[9]!)) continue
     const ended = Date.UTC(+t[3]!, MONTHS.indexOf(t[2]!), +t[1]!, +t[4]!, +t[5]!, +t[6]!) - (t[7] === '+' ? 1 : -1) * (+t[8]! * 60 + +t[9]!) * 60_000
@@ -366,6 +419,12 @@ function readEvents(s: Stn): void {
     try {
       const { kind, at, ...d } = JSON.parse(l.slice(7))
       if (kind === 'output-up') s.upOutputs.add(d.output); else if (kind === 'output-down') s.upOutputs.delete(d.output)
+      else if (kind === 'dj-track') { const i = s.sent.find(x => x.id === d.id) ?? s.dj?.upcoming.find(x => x.id === d.id); if (i && s.dj) { if (!s.sent.includes(i)) { s.sent.push(i); s.dj.drop(i.id) } s.dj.started(i, at * 1000); event('dj-track', { stationId: s.d.id, id: i.id, trackId: i.trackId, playlistId: i.playlistId, by: i.by }, at) } }
+      else if (kind === 'switch' && d.output === s.d.outputs[0]) {
+        // A song that was interrupted does not go on hours later: the next time starts with a new one.
+        if (s.dj && d.from === s.dj.d.sourceId) void engineCommand(socketOf(s), `orca.skip ${d.from}`).catch(() => {})
+        s.onAir = d.to
+      } else if (kind === 'insert-start' || kind === 'insert-end') event(kind, { stationId: s.d.id, id: d.id ?? null }, at)
       if (['switch', 'metadata', 'source-held'].includes(kind)) event(kind, { ...d, stationId: s.d.id }, at)
     } catch { /* an unfinished line */ }
   }
@@ -375,6 +434,7 @@ function readEvents(s: Stn): void {
 
 const instOf = (a: any) => { const i = instances.get(a.instanceId); if (!i) throw new Error('Unknown Icecast'); return i }
 const stnOf = (a: any) => { const s = stations.get(a.stationId); if (!s) throw new Error('The station is not running'); return s }
+const djOf = (a: any) => { const s = stnOf(a); if (!s.dj) throw new Error('This station has no AutoDJ'); return s.dj }
 /** The complete list. The API cannot make the agent run anything else. */
 const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   'instance.reload': async a => { instOf(a).svc.signal('SIGHUP') },
@@ -408,6 +468,21 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
     })
   },
   'engine.meta': async a => void await engineCommand(socketOf(stnOf(a)), `orca.meta ${JSON.stringify({ artist: a.artist, title: a.title })}`),
+  'autodj.skip': async a => { const s = stnOf(a); if (s.dj) await engineCommand(socketOf(s), `orca.skip ${s.dj.d.sourceId}`) },
+  'autodj.enqueue': async a => { const s = stnOf(a), i = (await recall(s)).enqueue(a.trackId, a.position ?? 0, a.by ?? 'admin'); await tendDj(s); return i },
+  'autodj.remove': async a => { const s = stnOf(a), had = (await recall(s)).remove(a.itemId); await tendDj(s); if (!had) throw new Error('The song is no longer in the queue') },
+  'autodj.move': async a => { const s = stnOf(a); try { (await recall(s)).move(a.itemId, a.position) } finally { await tendDj(s) } },
+  'autodj.preview': async a => djOf(a).preview(Math.min(200, a.count ?? 20), a.from ? Date.parse(a.from) : Date.now()),
+  /** Plays files over the programme on all outputs, one after another. */
+  'insert.play': async a => {
+    const s = stnOf(a), dir = stnDir(s.d.id)
+    await files(`${dir}/inserts`, a.files, true)
+    for (const f of a.files) await engineCommand(socketOf(s), `orca.insert annotate:orca_id="${f.ref}",orca_quiet="1":${dir}/inserts/${f.id}${f.ext}`)
+  },
+  'insert.stop': async a => void await engineCommand(socketOf(stnOf(a)), 'orca.insert -'),
+  /** Points for drawing the sound of a file, and its loudness. */
+  'media.analyse': async a => { const s = stnOf(a), t = s.d.media.find(m => m.id === a.fileId); if (!t) throw new Error('The file is not on this server yet'); return analyse(`${stnDir(s.d.id)}/media/${t.id}${t.ext}`) },
+  'script.check': async a => checkScript(a.code),
   'engine.release': async a => void await engineCommand(socketOf(stnOf(a)), `orca.release ${a.sourceId}`),
   'archive.extract': async a => { const r = await extract(a); try { await upload(a.clipId, r.file, { stationId: a.stationId, kind: 'clip', ext: r.ext }) } finally { rmSync(r.file, { force: true }) } },
   'archive.delete': async a => remove(a.files),
@@ -442,7 +517,7 @@ async function sync(): Promise<void> {
       host, instances: [...instances.values()].map(i => i.report ?? { id: i.d.id, online: false, version: null, startedAt: null, listeners: 0, clients: 0, sources: 0, listenerConnections: 0, sourceConnections: 0, bandwidthOutBps: 0, bandwidthInBps: 0, mounts: [] }),
       services: [...[...instances.values()].map(i => ({ ...i.svc.report(), connections: i.report?.clients ?? null })), ...[...stations.values()].map(s => s.svc.report()), ...recorderServices().map(s => s.report()), { name: 'agent', kind: 'agent', id: null, status: 'running', since: new Date(started).toISOString(), restarts: 0, cpuPercent: null, memoryBytes: process.memoryUsage.rss(), openFiles: null, connections: null }],
       monitors: pool.flatMap(p => p.monitors), probes: pool.flatMap(p => p.probes), storage: { error: storageError, waiting: pendingUploads().length, ...(remoteSpace ?? { totalBytes: null, freeBytes: null }) },
-      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { ...v, since: s.since.get(id) ?? null, lastError: null }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])), recorders: recorderReports(s.d.id) })),
+      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { ...v, since: s.since.get(id) ?? null, lastError: null }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])), recorders: recorderReports(s.d.id), ...(s.dj ? { dj: { now: s.dj.now, next: [...pending(s), ...s.dj.upcoming].slice(0, 12) } } : {}) })),
     },
   }
   const r = await call('/agent/sync', { method: 'POST', body: JSON.stringify(body) })
@@ -479,6 +554,7 @@ async function every(ms: number, f: () => Promise<void> | void): Promise<never> 
 log(`Agent ${VERSION} starting`)
 // Problems noticed before a restart are looked for again from the beginning.
 event('problems-reset', { scope: 'all' })
+startGate()
 // The last known settings start at once, without waiting for the API.
 if (state) { applying = apply(state).finally(() => { applying = null }); await applying }
 while (!token) {
@@ -492,3 +568,4 @@ process.on('unhandledRejection', e => log(`Unexpected: ${(e as Error)?.stack ?? 
 void syncLoop(); void commandLoop()
 void every(1000, () => { if (!applying) for (const x of [...instances.values(), ...stations.values()]) x.svc.tend() })
 void every(5000, measure)
+void every(1000, async () => { if (!applying) await Promise.all([...stations.values()].filter(s => s.status && !s.svc.busy).map(async s => { try { readEvents(s); await applyForced(s); await applyWindows(s); await tendDj(s) } catch { /* the engine is busy or restarting */ } })) })

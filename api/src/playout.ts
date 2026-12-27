@@ -158,7 +158,7 @@ export async function storeImage(sha: string, body: Buffer): Promise<void> {
   await q('insert into playout_images(sha256,content_type,size_bytes) values ($1,$2,$3) on conflict (sha256) do update set last_used_at=now()', [sha, type, body.length])
 }
 export async function cleanPlayout(days: number): Promise<void> {
-  for (const r of await q("delete from playout_images where last_used_at < now()-$1::interval returning sha256", [`${days} days`])) await rm(imagePath(r.sha256), { force: true })
+  for (const r of await q("delete from playout_images where last_used_at < now()-$1::interval and not exists (select 1 from stations where data->>'logoImage'=sha256) returning sha256", [`${days} days`])) await rm(imagePath(r.sha256), { force: true })
   await q('delete from as_run where started_at < now()-$1::interval', [`${days} days`])
 }
 

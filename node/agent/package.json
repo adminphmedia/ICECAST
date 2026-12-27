@@ -2,8 +2,18 @@
   "name": "orca-agent",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
-  "scripts": { "check": "tsc --noEmit" },
-  "dependencies": { "fast-xml-parser": "^5.12.2" },
-  "devDependencies": { "@types/node": "^26.6.12", "typescript": "^7.1.2" }
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.2",
+    "maxmind": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
 }

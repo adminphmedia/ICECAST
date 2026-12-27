@@ -133,6 +133,30 @@ create table as_run (id bigserial primary key, station_id uuid not null referenc
   started_at timestamptz not null, duration_ms integer, played_ms integer, reason text, unique (station_id, uid));
 create index on as_run (station_id, started_at desc);
 `,
+  // Programme, music, metadata, audience, reports and public pages.
+  `
+alter table media_files add column meta jsonb not null default '{}';
+alter table stations add column metadata jsonb not null default '{}', add column access jsonb not null default '{}', add column public jsonb not null default '{}';
+alter table listener_sessions add column device text, add column os text, add column region text, add column city text, add column bot boolean not null default false;
+alter table tracks add column file_id uuid, add column programme text;
+create index on tracks (station_id, artist, title);
+create table playlists (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, name text not null, enabled boolean not null default true, position integer not null default 0, data jsonb not null, created_at timestamptz not null default now());
+create index on playlists (station_id);
+create table programmes (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, data jsonb not null, created_at timestamptz not null default now());
+create index on programmes (station_id);
+create table song_requests (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, file_id uuid not null references media_files on delete cascade, name text, message text, status text not null default 'waiting', sender text, created_at timestamptz not null default now(), decided_by text);
+create index on song_requests (station_id, created_at desc);
+create table sftp_users (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, username text not null unique, password_hash text, public_key text, enabled boolean not null default true, last_login_at timestamptz, created_at timestamptz not null default now());
+create table podcasts (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, slug text not null unique, data jsonb not null, created_at timestamptz not null default now());
+create table episodes (id uuid primary key default gen_random_uuid(), podcast_id uuid not null references podcasts on delete cascade, clip_id uuid references clips on delete set null, occurrence text, status text not null default 'draft', title text not null, data jsonb not null default '{}', published_at timestamptz, downloads integer not null default 0, created_at timestamptz not null default now(), unique (podcast_id, occurrence));
+create table integrations (id uuid primary key default gen_random_uuid(), station_id uuid references stations on delete cascade, name text not null, type text not null, enabled boolean not null default true, triggers text[] not null, template text, config_enc text not null, config_public jsonb not null default '{}', created_at timestamptz not null default now());
+create table integration_deliveries (id bigserial primary key, integration_id uuid not null references integrations on delete cascade, event text not null, payload jsonb not null, status text not null default 'queued', attempts integer not null default 0, next_at timestamptz not null default now(), http_status integer, error text, created_at timestamptz not null default now(), sent_at timestamptz);
+create index on integration_deliveries (status, next_at);
+create index on integration_deliveries (integration_id, id desc);
+create table artworks (key text primary key, url text, checked_at timestamptz not null default now());
+create table reports (id uuid primary key default gen_random_uuid(), name text not null, owner_id uuid references users on delete cascade, station_ids uuid[] not null default '{}', enabled boolean not null default true, data jsonb not null, last_run_at timestamptz, created_at timestamptz not null default now());
+create table report_runs (id uuid primary key default gen_random_uuid(), report_id uuid not null references reports on delete cascade, from_at timestamptz not null, to_at timestamptz not null, status text not null default 'running', format text not null, size_bytes bigint, error text, sent_to text[] not null default '{}', created_at timestamptz not null default now());
+`,
 ]
 
 export async function migrate(): Promise<void> {

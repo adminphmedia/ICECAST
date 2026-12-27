@@ -7,7 +7,7 @@
 }
 
 (orca) {
-	@api path /api/* /player /player/* /share/*
+	@api path /api/* /player /player/* /share/* /podcasts/* /radiodns/*
 	handle @api {
 		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1
@@ -22,15 +22,29 @@
 		respond @admin 404
 		reverse_proxy 127.0.0.1:{re.inst.1} {
 			flush_interval -1
+			transport http {
+				keepalive off
+			}
 		}
 	}
 	# The administration of Icecast is reachable through the API only.
 	handle /admin* {
 		respond 404
 	}
+	# Pieces of HLS can be kept by caches, the list of them cannot.
+	@hls path /hls/*
+	header @hls Access-Control-Allow-Origin *
+	@list path /hls/*.m3u8
+	header @list Cache-Control no-cache
+	@piece path /hls/*.ts
+	header @piece Cache-Control "public, max-age=300"
 	handle {
 		reverse_proxy 127.0.0.1:8000 {
 			flush_interval -1
+			# Icecast keeps the address of the first listener for a whole connection, so every listener gets a new one.
+			transport http {
+				keepalive off
+			}
 		}
 	}
 }

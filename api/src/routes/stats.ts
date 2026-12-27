@@ -145,7 +145,7 @@ export async function dashboard() {
   const listeners = status.reduce((n, s) => n + s.listeners, 0)
   return {
     listeners, listenersPeakToday: trackPeak('total', listeners), stationsOnline: on.filter(s => ['online', 'backup'].includes(s.live.status)).length, stationsTotal: on.length, stationsOnBackup: on.filter(s => s.live.status === 'backup').length,
-    bandwidthOutBps: status.reduce((n, s) => n + s.bandwidthOutBps, 0), nodesOnline: nodes.filter(n => n.online).length, nodesTotal: nodes.length, openIncidents: 0, warnings: status.flatMap((s, i) => s.warnings.map(w => ({ ...w, instanceId: instances[i]!.id }))),
+    bandwidthOutBps: status.reduce((n, s) => n + s.bandwidthOutBps, 0), nodesOnline: nodes.filter(n => n.online).length, nodesTotal: nodes.length, openIncidents: (await one("select count(*) n from incidents where state='open'"))!.n, warnings: status.flatMap((s, i) => s.warnings.map(w => ({ ...w, instanceId: instances[i]!.id }))),
     topStations: stations.map(s => ({ stationId: s.id, name: s.name, listeners: s.live.listeners })).sort((a, b) => b.listeners - a.listeners).slice(0, 10),
   }
 }

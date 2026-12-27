@@ -1,11 +1,11 @@
 export const codecLabel = (codec: string, kbps: number | null) => `${{ mp3: 'MP3', aac: 'AAC', 'he-aac': 'HE-AAC', 'he-aac-v2': 'HE-AAC v2', opus: 'Opus', vorbis: 'Ogg Vorbis', flac: 'FLAC' }[codec] ?? codec}${kbps ? ` ${kbps} kb/s` : ''}`
 
-type Data = { slug: string; name: string; description: string | null; logoUrl: string | null; color: string | null; nowPlaying: { artist: string | null; title: string; artworkUrl: string | null } | null; streams: { url: string; codec: string | null; label: string }[]; lang: 'cs' | 'en' }
+type Data = { slug: string; name: string; description: string | null; logoUrl: string | null; color: string | null; nowPlaying: { artist: string | null; title: string; artworkUrl: string | null } | null; streams: { url: string; type: string; codec: string | null; label: string }[]; css: string; installable: boolean; chromecast: boolean; embed: boolean; more: boolean; lang: 'cs' | 'en' }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
-const T = { cs: { play: 'Přehrát', stop: 'Zastavit', volume: 'Hlasitost', quality: 'Kvalita', connecting: 'Připojuji…', error: 'Vysílání teď není dostupné. Zkouším to znovu.', open: 'Otevřít v přehrávači' }, en: { play: 'Play', stop: 'Stop', volume: 'Volume', quality: 'Quality', connecting: 'Connecting…', error: 'The broadcast is not available right now. Trying again.', open: 'Open in a player' } }
+const T = { cs: { play: 'Přehrát', stop: 'Zastavit', volume: 'Hlasitost', quality: 'Kvalita', connecting: 'Připojuji…', error: 'Vysílání teď není dostupné. Zkouším to znovu.', open: 'Otevřít v přehrávači', more: 'Program a další', live: 'Živě', back: 'Zpět o 30 s', cast: 'Přehrát na televizi nebo reproduktoru' }, en: { play: 'Play', stop: 'Stop', volume: 'Volume', quality: 'Quality', connecting: 'Connecting…', error: 'The broadcast is not available right now. Trying again.', open: 'Open in a player', more: 'Programme and more', live: 'Live', back: 'Back 30 s', cast: 'Play on a TV or speaker' } }
 
 /** Text colour that stays readable on the station's own colour. */
-function onColor(hex: string): string {
+export function onColor(hex: string): string {
   const [r, g, b] = [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }) as [number, number, number]
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#111' : '#fff'
 }
@@ -25,29 +25,41 @@ img{width:72px;height:72px;border-radius:10px;object-fit:cover;background:var(--
 #now{margin:2px 0 0;color:var(--muted);min-height:1.45em;overflow-wrap:anywhere}.row{grid-column:1/-1;display:flex;gap:14px;align-items:center;margin-top:10px}
 #play{flex:none;width:56px;height:56px;border:0;border-radius:50%;background:var(--brand);color:var(--on);cursor:pointer;display:grid;place-items:center}#play svg{width:24px;height:24px;fill:currentColor}
 :focus-visible{outline:3px solid var(--brand);outline-offset:3px}input{flex:1;min-width:0;accent-color:var(--brand);height:28px}select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;max-width:50%}
-a{color:var(--muted);font-size:14px}.nologo{grid-template-columns:1fr}
-</style></head><body><main id="box" class="${d.logoUrl ? '' : 'nologo'}"><img id="art"${d.logoUrl ? ` src="${esc(d.logoUrl)}"` : ' hidden'} alt="">
+a{color:var(--muted);font-size:14px}.nologo{grid-template-columns:1fr}[hidden]{display:none!important}.t{padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;cursor:pointer}
+${d.embed ? 'body{padding:0;background:none}main{max-width:none}' : ''}${d.css.replaceAll('<', '')}
+</style>${d.installable && !d.embed ? `<link rel="manifest" href="/player/${d.slug}/manifest.webmanifest"><meta name="theme-color" content="${color}">` : ''}</head><body><main id="box" class="${d.logoUrl ? '' : 'nologo'}"><img id="art"${d.logoUrl ? ` src="${esc(d.logoUrl)}"` : ' hidden'} alt="">
 <div><h1>${esc(d.name)}</h1><p id="now" aria-live="polite"></p></div>
 <div class="row"><button id="play" aria-label="${t.play}"></button><input id="vol" type="range" min="0" max="1" step="0.02" aria-label="${t.volume}">${d.streams.length > 1 ? `<select id="q" aria-label="${t.quality}">${d.streams.map((s, i) => `<option value="${i}">${esc(s.label)}</option>`).join('')}</select>` : ''}</div>
-<div class="row" style="margin-top:4px"><a href="/api/v1/public/stations/${d.slug}.m3u">${t.open}</a></div></main>
+<div class="row" id="shift" hidden><button class="t" id="back">${t.back}</button><input id="seek" type="range" min="0" max="100" step="1" aria-label="${t.back}"><button class="t" id="live">${t.live}</button></div>
+<div class="row" style="margin-top:4px"><a href="/api/v1/public/stations/${d.slug}.m3u">${t.open}</a>${d.more ? `<a href="/player/${d.slug}/schedule"${d.embed ? ' target="_blank"' : ''}>${t.more}</a>` : ''}${d.chromecast ? `<button class="t" id="cast" hidden>${t.cast}</button>` : ''}</div></main>
 <script>
 const D=${data},$=i=>document.getElementById(i),audio=new Audio(),btn=$('play'),now=$('now'),q=$('q');audio.preload='none';
 const icon=on=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+(on?'M6 6h12v12H6z':'M7 4l14 8-14 8z')+'"/></svg>';
 let want=false,wait=1000,timer,msg='';
 const types={mp3:'audio/mpeg',aac:'audio/aac','he-aac':'audio/aac','he-aac-v2':'audio/aac',opus:'audio/ogg; codecs=opus',vorbis:'audio/ogg; codecs=vorbis',flac:'audio/ogg; codecs=flac'};
-let cur=Math.max(0,D.streams.findIndex(s=>!s.codec||audio.canPlayType(types[s.codec]||'')));if(q)q.value=cur;
+const isHls=s=>s&&s.type==='hls',native=audio.canPlayType('application/vnd.apple.mpegurl');let hls=null,at=Date.now();
+let cur=Math.max(0,D.streams.findIndex(s=>!isHls(s)&&(!s.codec||audio.canPlayType(types[s.codec]||''))));if(q)q.value=cur;
 function show(){now.textContent=msg||(D.now?(D.now.artist?D.now.artist+' – ':'')+D.now.title:'');btn.innerHTML=icon(want);btn.setAttribute('aria-label',want?D.t.stop:D.t.play);
  const a=$('art'),u=D.now&&D.now.artworkUrl||D.logo;a.hidden=!u;$('box').className=u?'':'nologo';if(u&&a.getAttribute('src')!==u)a.src=u
  if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:D.now?D.now.title:D.name,artist:D.now&&D.now.artist||D.name,artwork:[{src:D.now&&D.now.artworkUrl||D.logo||''}].filter(x=>x.src)})}
-function start(){if(!D.streams.length)return;want=true;msg=D.t.connecting;show();const u=D.streams[cur].url;audio.src=u+(u.includes('?')?'&':'?')+'t='+Date.now();audio.play().catch(e=>{if(e.name==='NotAllowedError')stop()})}
-function stop(){want=false;clearTimeout(timer);msg='';audio.removeAttribute('src');audio.load();show()}
+function start(){if(!D.streams.length)return;want=true;msg=D.t.connecting;show();drop();
+ if(Date.now()-at>36e5){at=Date.now();fetch('/api/v1/public/stations/'+D.slug).then(r=>r.json()).then(x=>{D.streams=x.streams;start()}).catch(retry);return}
+ const s=D.streams[cur],u=s.url,go=()=>audio.play().catch(e=>{if(e.name==='NotAllowedError')stop()});$('shift').hidden=!isHls(s);
+ if(isHls(s)&&!native){const run=()=>{if(!want)return;hls=new Hls({liveSyncDurationCount:3});hls.on(Hls.Events.ERROR,(e,x)=>{if(x.fatal)retry()});hls.loadSource(u);hls.attachMedia(audio);hls.on(Hls.Events.MANIFEST_PARSED,go)};if(window.Hls)run();else{const e=document.createElement('script');e.src='/player/hls.js';e.onload=run;e.onerror=retry;document.head.append(e)}return}
+ audio.src=isHls(s)?u:u+(u.includes('?')?'&':'?')+'t='+Date.now();go()}
+function drop(){if(hls){hls.destroy();hls=null}}
+const span=()=>audio.seekable.length?[audio.seekable.start(0),audio.seekable.end(audio.seekable.length-1)]:null;
+audio.ontimeupdate=()=>{const r=span();if(!r||$('shift').hidden||document.activeElement===$('seek'))return;$('seek').max=Math.round(r[1]-r[0]);$('seek').value=Math.round(audio.currentTime-r[0])};
+$('seek').onchange=e=>{const r=span();if(r)audio.currentTime=r[0]+Number(e.target.value);e.target.blur()};$('back').onclick=()=>{const r=span();if(r)audio.currentTime=Math.max(r[0],audio.currentTime-30)};$('live').onclick=()=>{const r=span();if(r)audio.currentTime=hls&&hls.liveSyncPosition||r[1]-6};
+function stop(){want=false;drop();clearTimeout(timer);msg='';audio.removeAttribute('src');audio.load();show()}
 function retry(){if(!want)return;msg=D.t.error;show();clearTimeout(timer);timer=setTimeout(start,wait);wait=Math.min(wait*2,30000)}
-audio.onplaying=()=>{msg='';wait=1000;show()};audio.onerror=()=>audio.getAttribute('src')&&retry();audio.onended=retry;
+audio.onplaying=()=>{msg='';wait=1000;show()};audio.onerror=()=>!hls&&audio.getAttribute('src')&&retry();audio.onended=retry;
 btn.onclick=()=>want?stop():start();$('vol').value=audio.volume=Number(localStorage.getItem('vol')||.9);$('vol').oninput=e=>{audio.volume=e.target.value;localStorage.setItem('vol',e.target.value)};
 if(q)q.onchange=()=>{cur=Number(q.value);if(want)start()};
 if('mediaSession'in navigator){navigator.mediaSession.setActionHandler('play',start);navigator.mediaSession.setActionHandler('pause',stop);navigator.mediaSession.setActionHandler('stop',stop)}
-new EventSource('/api/v1/public/stations/'+D.slug+'/events').addEventListener('now-playing',e=>{D.now=JSON.parse(e.data);show()});show();
-</script></body></html>`
+new EventSource('/api/v1/public/stations/'+D.slug+'/events').addEventListener('now-playing',e=>{D.now=JSON.parse(e.data);show()});show();${d.installable && !d.embed ? `if('serviceWorker'in navigator)navigator.serviceWorker.register('/player/'+D.slug+'/sw.js',{scope:'/player/'+D.slug}).catch(()=>{});` : ''}
+${d.chromecast ? `window.__onGCastApiAvailable=ok=>{if(!ok)return;const c=cast.framework.CastContext.getInstance();c.setOptions({receiverApplicationId:chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,autoJoinPolicy:'origin_scoped'});const b=$('cast');b.hidden=false;b.onclick=async()=>{await c.requestSession();const s=D.streams[cur],m=new chrome.cast.media.MediaInfo(s.url,isHls(s)?'application/vnd.apple.mpegurl':types[s.codec]||'audio/mpeg');m.streamType='LIVE';m.metadata=new chrome.cast.media.GenericMediaMetadata();m.metadata.title=D.name;await c.getCurrentSession().loadMedia(new chrome.cast.media.LoadRequest(m));stop()}};` : ''}
+</script>${d.chromecast ? '<script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1" async></script>' : ''}</body></html>`
 }
 
 type Share = { name: string; station: string; color: string | null; timezone: string; from: Date; to: Date; status: string; audioUrl: string | null; download: boolean; wrong: boolean; lang: 'cs' | 'en' }

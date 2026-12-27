@@ -13,10 +13,14 @@ end
 #  - silence longer than `silence_seconds` takes it off air
 #  - after an outage it must hold for `recovery` seconds before it returns
 #  - after `max_switches` outages in ten minutes it stays off until released by hand
-def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, s) =
+def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, ~match_lufs=null, ~scheduled=false, s) =
   # A threshold time of years means silence detection is off.
   max_blank = if silence_seconds > 0. then silence_seconds else 1000000000. end
   s = blank.strip(id="strip_#{name}", max_blank=max_blank, threshold=silence_db, track_sensitive=false, s)
+  # Brings sources of different loudness to the same level, so a switch is not heard as a jump.
+  s = if null.defined(match_lufs) then (normalize(id="match_#{name}", lufs=true, track_sensitive=false, target={null.get(match_lufs)}, gain_min=-15., gain_max=12., s):source(audio=pcm(stereo))) else (s:source(audio=pcm(stereo))) end
+  # A presenter may broadcast only at agreed times. The agent keeps this up to date.
+  allowed = ref(not scheduled)
   up = ref(false)
   ready_since = ref(0.)
   seen = ref(false)
@@ -25,7 +29,7 @@ def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, s
 
   def check() =
     now = time()
-    if s.is_ready() then
+    if source.is_ready(s) and allowed() then
       if ready_since() == 0. then ready_since := now end
       if not up() and not held() and (not seen() or now - ready_since() >= recovery) then
         up := true
@@ -45,13 +49,37 @@ def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, s
       end
     end
   end
-  thread.run(every=0.5, check)
 
   def release() =
     held := false
     drops := []
   end
-  {source = source.available(id="avail_#{name}", s, {up()}), up = up, held = held, release = release, name = name}
+  {source = source.available(id="avail_#{name}", s, {up()}), up = up, held = held, release = release, allowed = allowed, check = check, name = name}
+end
+
+# Music chosen by the agent. It always keeps the next songs in the queue.
+def orca_dj(~name, ~fade) =
+  raw = request.queue(id="dj_#{name}", interactive=false, prefetch=1)
+  q = (raw:source(audio=pcm(stereo)))
+  def track(m) = orca_event("dj-track", [("source", name), ("id", m["orca_id"]), ("artist", m["artist"]), ("title", m["title"])]) end
+  raw.on_track(synchronous=false, track)
+  q = amplify(override="liq_amplify", 1., q)
+  s = if fade > 0. then (crossfade(duration=fade + 1., fade_in=fade / 2., fade_out=fade, q):source(audio=pcm(stereo))) else (q:source(audio=pcm(stereo))) end
+  {source = s, push = fun (uri) -> raw.push.uri(uri), skip = raw.skip, flush = fun () -> raw.set_queue([]), length = fun () -> list.length(raw.queue()), name = name}
+end
+
+# Announcements and spots played over whatever is on air, on all outputs of the station.
+def orca_inserts() =
+  q = request.queue(id="inserts", interactive=false)
+  def track(m) = orca_event("insert-start", [("id", m["orca_id"])]) end
+  q.on_track(synchronous=false, track)
+  was = ref(false)
+  def watch() =
+    on = source.is_ready(q)
+    if was() and not on then orca_event("insert-end", []) end
+    was := on
+  end
+  {source = (q:source(audio=pcm(stereo))), check = watch, push = fun (uri) -> q.push.uri(uri), stop = fun () -> begin q.set_queue([]); q.skip() end}
 end
 
 # Manual source selection saved by the agent, "" when there is none.
@@ -62,7 +90,7 @@ end
 # One switch for a group of outputs with the same source order.
 # `forced` holds the id of a manually selected source ("" = automatic). A selected source that is
 # not delivering audio is skipped, so a wrong choice cannot take the station off air.
-def orca_switch(~outputs, ~forced, ~crossfade, guards) =
+def orca_switch(~outputs, ~forced, ~crossfade, ~inserts=[], guards) =
   seconds = crossfade
   forced = ref(forced)
   current = ref("?")
@@ -70,7 +98,10 @@ def orca_switch(~outputs, ~forced, ~crossfade, guards) =
   auto = list.map(fun (g) -> g.source, guards)
   def tr(_, new) = if seconds > 0. then (fade.in(duration=seconds, new):source) else (new:source) end end
   all = list.append(list.append(manual, auto), [(blank():source)])
-  s = fallback(track_sensitive=false, transitions=list.map(fun (_) -> tr, all), all)
+  prog = fallback(track_sensitive=false, transitions=list.map(fun (_) -> tr, all), all)
+  # Announcements go over the programme and never change its titles.
+  s = list.fold(fun (s, i) -> (fallback(track_sensitive=false, transitions=[tr, tr], [i.source, s]):source), (prog:source), inserts)
+  s = amplify(1., s)
 
   def watch() =
     f = forced()
@@ -82,24 +113,36 @@ def orca_switch(~outputs, ~forced, ~crossfade, guards) =
       current := now_on
     end
   end
-  thread.run(every=0.5, watch)
+  # Whether a source has sound is asked between two frames, never from another thread: a crossfade
+  # that is read from two threads at once ends the whole engine.
+  asked = ref(0.)
+  def tick() =
+    now = time()
+    if now - asked() >= 0.4 then
+      asked := now
+      list.iter(fun (g) -> g.check(), guards)
+      list.iter(fun (i) -> i.check(), inserts)
+      watch()
+    end
+  end
+  s.on_frame(before=true, synchronous=true, tick)
 
   last = ref("")
   def meta(m) =
     artist = m["artist"]
     title = m["title"]
     key = artist ^ "\t" ^ title
-    if key != "\t" and key != last() then
+    if key != "\t" and key != last() and m["orca_quiet"] != "1" then
       last := key
       list.iter(fun (o) -> orca_event("metadata", [("output", o), ("artist", artist), ("title", title)]), outputs)
     end
   end
-  s.on_metadata(synchronous=false, meta)
-  {source = s, forced = forced, current = current, outputs = outputs}
+  prog.on_metadata(synchronous=false, meta)
+  {source = (s:source), titles = prog, forced = forced, current = current, outputs = outputs}
 end
 
 # Commands for the agent, on the local socket.
-def orca_control(~station, ~guards, ~switches) =
+def orca_control(~station, ~guards, ~switches, ~djs=[], ~inserts=[]) =
   # force <output id|*> <source id|->
   def force(arg) =
     parts = r/ /.split(arg)
@@ -112,24 +155,58 @@ def orca_control(~station, ~guards, ~switches) =
     list.iter(fun (g) -> if g.name == name or name == "*" then g.release() end, guards)
     "ok"
   end
+  # allow <source> <0|1>
+  def allow(arg) =
+    parts = r/ /.split(arg)
+    list.iter(fun (g) -> if g.name == list.nth(default="", parts, 0) then g.allowed := list.nth(default="0", parts, 1) == "1" end, guards)
+    "ok"
+  end
+  # push <source> <uri>, skip <source>
+  def push(arg) =
+    i = string.index(substring=" ", arg)
+    name = string.sub(arg, start=0, length=i)
+    uri = string.sub(arg, start=i + 1, length=string.length(arg) - i - 1)
+    list.iter(fun (d) -> if d.name == name then ignore(d.push(uri)) end, djs)
+    "ok"
+  end
+  def skip(name) =
+    list.iter(fun (d) -> if d.name == name then d.skip() end, djs)
+    "ok"
+  end
+  # Takes back the song that waits as the next, so that another one can go before it.
+  def flush(name) =
+    list.iter(fun (d) -> if d.name == name then d.flush() end, djs)
+    "ok"
+  end
+  def insert(uri) =
+    list.iter(fun (i) -> if uri == "-" then i.stop() else ignore(i.push(uri)) end, inserts)
+    "ok"
+  end
   # meta {"artist": ..., "title": ...}
   def meta(arg) =
     let json.parse (m : {artist: string, title: string}) = arg
-    list.iter(fun (sw) -> sw.source.insert_metadata(new_track=false, [("artist", m.artist), ("title", m.title), ("song", if m.artist == "" then m.title else "#{m.artist} - #{m.title}" end)]), switches)
+    list.iter(fun (sw) -> sw.titles.insert_metadata(new_track=false, [("artist", m.artist), ("title", m.title), ("song", if m.artist == "" then m.title else "#{m.artist} - #{m.title}" end)]), switches)
     "ok"
   end
   # Until the first real title arrives, players show the station name.
-  list.iter(fun (sw) -> thread.run(delay=3., fun () -> if sw.current() == "" then sw.source.insert_metadata(new_track=false, [("title", station), ("song", station)]) end), switches)
+  list.iter(fun (sw) -> thread.run(delay=3., fun () -> if sw.current() == "" then sw.titles.insert_metadata(new_track=false, [("title", station), ("song", station)]) end), switches)
 
   def status(_) =
     j = json()
     list.iter(fun (g) -> j.add(g.name, {up = g.up(), held = g.held()}), guards)
     k = json()
     list.iter(fun (sw) -> list.iter(fun (o) -> k.add(o, sw.current()), sw.outputs), switches)
-    json.stringify(compact=true, {sources = j, outputs = k})
+    l = json()
+    list.iter(fun (d) -> l.add(d.name, d.length()), djs)
+    json.stringify(compact=true, {sources = j, outputs = k, queues = l})
   end
   server.register(namespace="orca", "force", force)
   server.register(namespace="orca", "release", release)
+  server.register(namespace="orca", "allow", allow)
+  server.register(namespace="orca", "push", push)
+  server.register(namespace="orca", "skip", skip)
+  server.register(namespace="orca", "flush", flush)
+  server.register(namespace="orca", "insert", insert)
   server.register(namespace="orca", "meta", meta)
   server.register(namespace="orca", "status", status)
 end

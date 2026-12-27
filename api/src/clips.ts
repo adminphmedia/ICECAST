@@ -52,7 +52,7 @@ export async function sendClip(req: FastifyRequest, rep: FastifyReply, c: Row, d
   return rep.send(createReadStream(clipPath(c.id), { start, end }))
 }
 
-export type ClipRequest = { station: Row; kind: 'play' | 'export' | 'share' | 'spectrogram'; point: string; from: Date; to: Date; format: string; name: string; createdBy: string; expiresAt: Date | null; passwordHash?: string | null; downloadable?: boolean }
+export type ClipRequest = { station: Row; kind: 'play' | 'export' | 'share' | 'spectrogram' | 'podcast'; point: string; from: Date; to: Date; format: string; name: string; createdBy: string; expiresAt: Date | null; passwordHash?: string | null; downloadable?: boolean }
 export async function segments(stationId: string, point: string, from: Date, to: Date): Promise<Row[]> {
   return q('select * from archive_segments where station_id=$1 and point=$2 and started_at<$4 and ended_at>$3 order by started_at', [stationId, point, from, to])
 }

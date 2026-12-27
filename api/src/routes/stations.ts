@@ -13,6 +13,9 @@ import type { IcecastConfig } from '../icecast.ts'
 
 const text = (n: number) => z.string().max(n).nullable().default(null)
 const url = z.url({ protocol: /^https?$/ }).max(1000)
+/** Studios can also be reached over the protocols of contribution links. */
+const sourceAddress = z.string().max(1000).regex(/^(https?|srt|rtmps?|rtsp|rtp|udp):\/\/[^\s"'\\]+$/, 'Use an address starting with http, https, srt, rtmp, rtsp, rtp or udp')
+const Clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use the form 14:30')
 const MountName = z.string().regex(/^\/[^\s?#<>"\\]{1,200}$/).refine(m => !/^\/(admin|api|player|share|files|auth)(\/|$)|\.\./.test(m), 'Reserved path')
 const StationBody = z.object({
   name: z.string().trim().min(1).max(200), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/), customerId: z.uuid().nullable().default(null), nodeId: z.uuid().optional(), timezone: z.string().max(60).default('Europe/Prague'),
@@ -21,10 +24,14 @@ const StationBody = z.object({
   externalIds: z.object({ dab: z.string().max(100).optional(), radiohub: z.string().max(100).optional(), regioplay: z.string().max(100).optional() }).default({}), fallbackTitle: text(200),
 })
 const SourceBody = z.object({
-  name: z.string().trim().min(1).max(100), kind: z.enum(['push', 'pull', 'playlist', 'station']), priority: z.number().int().min(1).max(100).optional(), enabled: z.boolean().default(true), url: url.nullable().default(null),
+  name: z.string().trim().min(1).max(100), kind: z.enum(['push', 'pull', 'playlist', 'station', 'autodj']), priority: z.number().int().min(1).max(100).optional(), enabled: z.boolean().default(true), url: sourceAddress.nullable().default(null),
   mountName: MountName.nullable().default(null), username: z.string().regex(/^[^\s:]{1,60}$/).nullable().default(null), password: z.string().min(8).max(200).nullable().optional(), allowLegacyShoutcast: z.boolean().default(false),
   playlist: z.object({ mode: z.enum(['random', 'sequential']), fileIds: z.array(z.uuid()).max(2000) }).nullable().default(null), stationSourceId: z.uuid().nullable().default(null),
   connectTimeout: z.number().min(2).max(60).default(10), silenceThresholdDb: z.number().min(-90).max(-10).nullable().default(-50), silenceSeconds: z.number().min(0).max(3600).nullable().default(15), recoverySeconds: z.number().min(0).max(3600).default(30),
+  /** The sound is taken out of a video stream. */
+  demux: z.boolean().default(false), matchLufs: z.number().min(-30).max(-8).nullable().default(null),
+  autodj: z.object({ crossfadeSeconds: z.number().min(0).max(15).default(3), artistMinutes: z.number().int().min(0).max(1440).default(30), titleMinutes: z.number().int().min(0).max(10080).default(120) }).nullable().default(null),
+  dj: z.object({ displayName: z.string().trim().min(1).max(100), windows: z.array(z.object({ days: z.array(z.number().int().min(1).max(7)).min(1).max(7), from: Clock, to: Clock })).max(50).default([]), onlySchedule: z.boolean().default(false), record: z.boolean().default(false) }).nullable().default(null),
 }).superRefine((s, c) => {
   if (s.kind === 'pull' && !s.url) c.addIssue({ code: 'custom', path: ['url'], message: 'Enter the stream address' })
   if (s.kind === 'station' && !s.stationSourceId) c.addIssue({ code: 'custom', path: ['stationSourceId'], message: 'Choose a station' })
@@ -33,7 +40,9 @@ const OutputBody = z.object({
   name: z.string().trim().min(1).max(100), type: z.enum(['icecast', 'remote', 'hls', 'dab', 'archive']), instanceId: z.uuid().nullable().default(null), mountName: MountName.nullable().default(null), profileId: z.uuid().nullable().default(null),
   remote: z.object({ host: z.string().regex(/^[A-Za-z0-9.:-]{1,253}$/), port: z.number().int().min(1).max(65535), tls: z.boolean().default(false), protocol: z.enum(['icecast', 'shoutcast']).default('icecast'), mountName: z.string().max(200).nullable().default(null), username: z.string().max(100).nullable().default(null), password: z.string().max(200).nullable().default(null), publicUrl: url.nullable().default(null) }).nullable().default(null),
   enabled: z.boolean().default(true), public: z.boolean().default(false), maxListeners: z.number().int().min(0).nullable().default(null), delaySeconds: z.number().min(0).max(300).default(0), gainDb: z.number().min(-30).max(30).default(0),
+  hls: z.object({ segmentSeconds: z.number().min(1).max(10).default(4), windowMinutes: z.number().min(0.5).max(240).default(1), bitratesKbps: z.array(z.number().int().min(32).max(320)).min(1).max(6).default([64, 128]) }).nullable().default(null),
 }).superRefine((o, c) => {
+  if (o.type !== 'hls' && o.mountName?.startsWith('/hls/')) c.addIssue({ code: 'custom', path: ['mountName'], message: 'Addresses starting with /hls/ are for HLS' })
   if (o.type === 'remote' && !o.remote) c.addIssue({ code: 'custom', path: ['remote'], message: 'Enter the target server' })
   if (o.type === 'remote' && !o.profileId) c.addIssue({ code: 'custom', path: ['profileId'], message: 'Choose an encoder profile' })
   if (o.type === 'icecast' && !o.mountName) c.addIssue({ code: 'custom', path: ['mountName'], message: 'Enter the mount name' })
@@ -44,7 +53,11 @@ export const Processing = z.object({
   limiter: z.object({ enabled: z.boolean(), thresholdDb: z.number().min(-20).max(0) }).default({ enabled: true, thresholdDb: -1 }),
   compressor: z.object({ enabled: z.boolean(), thresholdDb: z.number().min(-60).max(0), ratio: z.number().min(1).max(20), attackMs: z.number().min(0.1).max(500), releaseMs: z.number().min(1).max(5000) }).default({ enabled: false, thresholdDb: -18, ratio: 2, attackMs: 20, releaseMs: 300 }),
   highpassHz: z.number().min(10).max(1000).nullable().default(null), lowpassHz: z.number().min(1000).max(22000).nullable().default(null),
-  equalizer: z.array(z.object({ frequency: z.number().min(20).max(20000), gainDb: z.number().min(-24).max(24), q: z.number().min(0.1).max(20) })).max(10).default([]), stereoWidth: z.number().min(0).max(2).default(1), preset: z.string().max(60).nullable().default(null),
+  equalizer: z.array(z.object({ frequency: z.number().min(20).max(20000), gainDb: z.number().min(-24).max(24), q: z.number().min(0.1).max(20) })).max(10).default([]), stereoWidth: z.number().min(0).max(2).default(1),
+  removeDc: z.boolean().default(false), balanceDb: z.number().min(-12).max(12).default(0),
+  agc: z.object({ enabled: z.boolean(), targetLufs: z.number().min(-40).max(-5), maxGainDb: z.number().min(1).max(20), speed: z.enum(['slow', 'medium', 'fast']) }).default({ enabled: false, targetLufs: -18, maxGainDb: 10, speed: 'medium' }),
+  multiband: z.object({ enabled: z.boolean(), bands: z.array(z.object({ frequency: z.number().min(30).max(22000), thresholdDb: z.number().min(-60).max(0), ratio: z.number().min(1).max(20), attackMs: z.number().min(0.1).max(500), releaseMs: z.number().min(1).max(5000), gainDb: z.number().min(-15).max(15) })).max(6) }).default({ enabled: false, bands: [] }),
+  stereoTool: z.object({ enabled: z.boolean(), preset: z.string().regex(/^[\w.-]{1,100}$/) }).nullable().default(null), preset: z.string().max(60).nullable().default(null),
 })
 const ProfileBody = z.object({ name: z.string().trim().min(1).max(100), codec: z.enum(['mp3', 'aac', 'he-aac', 'he-aac-v2', 'opus', 'vorbis', 'flac']), bitrateKbps: z.number().int().min(16).max(512).nullable(), vbr: z.boolean().default(false), sampleRate: z.number().int(), channels: z.union([z.literal(1), z.literal(2)]).default(2) }).superRefine((p, c) => {
   const bad = (path: string, message: string) => c.addIssue({ code: 'custom', path: [path], message })
@@ -74,7 +87,7 @@ function stationView(s: Row, r: Related) {
   }
 }
 export async function stationViews(rows: Row[]) { const r = await related(rows.map(s => s.id)); return rows.map(s => stationView(s, r)) }
-const outputUrl = (o: Row, nodes: Map<string, Row>, nodeId: string) => o.data.type === 'remote' ? o.data.remote?.publicUrl ?? null : o.mount_name ? listenUrl(nodes.get(nodeId)?.public_host ?? null, o.sockets?.find((s: Row) => s.type === 'normal')?.port ?? 8000, o.mount_name) : null
+const outputUrl = (o: Row, nodes: Map<string, Row>, nodeId: string) => o.data.type === 'remote' ? o.data.remote?.publicUrl ?? null : o.mount_name ? listenUrl(nodes.get(nodeId)?.public_host ?? null, o.sockets?.find((s: Row) => s.type === 'normal')?.port ?? 8000, o.data.type === 'hls' ? `${o.mount_name}/live.m3u8` : o.mount_name) : null
 const sourceView = (st: Row, s: Row) => ({ id: s.id, priority: s.priority, enabled: s.enabled, ...s.data, password: s.password_enc ? MASK : null, status: sourceState(st, s) })
 function outputView(st: Row, o: Row, nodes: Map<string, Row>) {
   const rep = stationReport(st.node_id, st.id), r = rep?.outputs[o.id], m = o.instance_id ? instanceReport(o.instance_id)?.mounts.find(m => m.mountName === o.mount_name) : null
@@ -220,6 +233,8 @@ export default async function (app: App) {
       b.username ??= 'source'
       if (await one("select 1 from sources s join stations t on t.id=s.station_id where t.node_id=$1 and s.data->>'mountName'=$2 and s.id is distinct from $3 union all select 1 from outputs o join instances i on i.id=o.instance_id where i.node_id=$1 and o.mount_name=$2 limit 1", [st.node_id, b.mountName, own ?? null])) throw conflict('mountName', 'The mount is already used')
     } else { b.mountName = null; b.username = null }
+    if (b.kind === 'autodj') { b.autodj ??= { crossfadeSeconds: 3, artistMinutes: 30, titleMinutes: 120 }; if (await one("select 1 from sources where station_id=$1 and data->>'kind'='autodj' and id is distinct from $2", [st.id, own ?? null])) throw conflict('kind', 'The station already has an AutoDJ') } else b.autodj = null
+    if (b.kind !== 'push') b.dj = null
     if (b.kind === 'station' && (b.stationSourceId === st.id || !await one('select 1 from stations where id=$1', [b.stationSourceId]))) throw invalid('stationSourceId', 'invalid', 'Choose another station')
     if (b.playlist?.fileIds.length) {
       const n = (await one("select count(*) n from media_files where station_id=$1 and kind='music' and id=any($2)", [st.id, b.playlist.fileIds]))!.n
@@ -281,6 +296,11 @@ export default async function (app: App) {
   const outputOf = async (st: Row, id: string) => { const o = await one("select o.*, i.active->'listenSockets' sockets from outputs o left join instances i on i.id=o.instance_id where o.id=$1 and o.station_id=$2", [id, st.id]); if (!o) throw notFound(); return o }
   const nodeMap = async () => new Map((await q('select * from nodes')).map(n => [n.id as string, n]))
   const checkOutput = async (st: Row, b: z.infer<typeof OutputBody>) => {
+    if (b.type === 'hls') {
+      const i = await one('select id from instances where node_id=$1 order by created_at, id limit 1', [st.node_id])
+      b.hls ??= { segmentSeconds: 4, windowMinutes: 1, bitratesKbps: [64, 128] }; b.mountName = `/hls/${st.slug}`; b.profileId = null; b.remote = null; b.instanceId = i?.id ?? null
+      return
+    }
     if (b.type !== 'icecast' && b.type !== 'remote') throw new ApiError(501, 'not_available', 'This output type comes in a later version')
     if (b.profileId && !await one('select 1 from encoder_profiles where id=$1', [b.profileId])) throw invalid('profileId', 'not_found', 'Unknown encoder profile')
     if (b.type === 'remote') { b.instanceId = null; b.mountName = null; return }

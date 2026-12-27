@@ -386,7 +386,7 @@ GET /push/key → veřejný klíč · GET|POST /push/subscriptions {endpoint,key
 GET|POST /maintenance-windows · PUT|DELETE …/{id}  {scope:'all'|'node'|'station',targetId,from,to,reason} + {createdBy,active}
 GET|POST /encoders (S čte) · PUT|DELETE …/{id}  {stationId,sourceId,name,location,model,software,version,note} + {online,state,ip,detectedSoftware,lastSeenAt,agent}
 ```
-SSE `/stream?ticket=…&levels=*|id,id`: událost `levels` (asi 10× za sekundu, jen pro vyžádané stanice), `incident` při každé změně.
+SSE `/stream?ticket=…&levels=*|id,id`: událost `levels` (asi 2× za sekundu a stanici, jen pro vyžádané stanice), `incident` při každé změně.
 
 ## 15. Archiv [E2, hotovo]
 ```
@@ -408,23 +408,102 @@ GET /system/update (admin) → {current,latest,available,checkedAt,notes:{cs,en}
 ```
 Aktualizace se spouští příkazem na serveru, UI ho jen ukazuje. Během ní API chvíli neodpovídá, zkoušet znovu po 5 s se stejným tokenem.
 
-## 15c. Program, metadata, AutoDJ [E3]
-```
-GET|POST /stations/{id}/schedule {title,host,startsAt,durationMinutes,recurrence,kind:'live'|'playlist'|'relay'|'syndicated',refId}
-GET|POST /stations/{id}/playlists · GET|POST /stations/{id}/library (skladby: artist,title,category,cueIn,cueOut,weight) · GET|POST /stations/{id}/djs
-GET|PUT /stations/{id}/metadata-inputs {type:'icy'|'http'|'xml'|'json',priority,url,mapping,delaySeconds,staleAfterMinutes}
-GET /stations/{id}/metadata/history (S) · GET|PUT /stations/{id}/integrations {radiohub,regioplay,dab,webhooks[]}
-GET|POST /stations/{id}/podcasts · GET /podcasts/{slug}/feed.xml
-```
+## 15c. Program, metadata, AutoDJ, podcasty [E3, hotovo]
+Přesná schémata požadavků jsou i v `GET /api/v1/openapi.json`. Klíče ve `/system/features`: `autodj`, `schedule`, `djs`, `library`, `integrations`, `access`, `podcasts`, `public-pages`.
 
-## 16. Pokročilá analytika a hudba [E3]
+### Knihovna (čtení `media:read`, změny `media:write`)
 ```
-GET /stations/{id}/audience/{retention|new-vs-returning|devices|os|apps|regions|cities}?from&to (S) → {items:{key,value,share,estimated}[]}
-GET /audience/compare?stationIds=&from&to&compareFrom&compareTo (S) → {series:{key,label,points[]}[]}
-GET /stations/{id}/music/{tracks|artists|rotation|impact}?from&to (S) → impact: {artist,title,plays,listenerChange,expectedChange,samples,reliable}[]
-GET /stations/{id}/music/report?type=osa|intergram&from&to → {jobId}
-GET|POST /reports {name,type,stationIds[],schedule:'daily'|'weekly'|'monthly'|null,recipients[],format:'pdf'|'xlsx'|'csv'} · GET /reports/{id}/runs
+GET  /stations/{id}/library?page&pageSize&search&category&folder&playlistId&missing=artist|isrc|composer|category&sort=artist|title|created|seconds → stránka [Skladba]
+GET  /stations/{id}/library/folders → {folders,categories,genres: [{name,count}]}
+POST /stations/{id}/library?folder=&category=   multipart file → 201 Skladba · 413 quota_exceeded
+PUT|DELETE /stations/{id}/library/{fileId}
+POST /stations/{id}/library/bulk {ids[≤5000],set?:Skladba částečně,delete?:bool,addToPlaylistId?}
+GET  /stations/{id}/library/export.csv?lang · POST /stations/{id}/library/import {rows:[{id?|name?,…pole}]}   hromadné doplnění autorů a ISRC z tabulky
+GET  /stations/{id}/library/{fileId}/waveform → {seconds,lufs,points[]}, 409 not_ready · /audio → {url,expiresAt} pro <audio>
+GET|PUT /stations/{id}/storage {usedBytes,quotaBytes}
 ```
+Skladba: `{id,name,sizeBytes,createdAt,artist,title,album,genre,year,isrc,composer,publisher,seconds,category,folder,cueIn,cueOut,gainDb,weight,lufs,hasArtwork,onDemand,custom{}}`. `lufs` je `null`, dokud server skladbu nezměří (desítky sekund).
+
+### Playlisty a AutoDJ
+```
+GET|POST /stations/{id}/playlists · PUT|DELETE /stations/{id}/playlists/{playlistId}
+POST /stations/{id}/playlists/import?dryRun=0|1 {name,text}   M3U nebo PLS → {found,missing[],playlist}
+GET  /stations/{id}/queue → {running,now:Položka|null,next:[Položka]}
+POST /stations/{id}/queue {fileId,position:0} · PUT|DELETE /stations/{id}/queue/{itemId} {position} · POST /stations/{id}/skip   (routing:switch)
+GET  /stations/{id}/queue/preview?count≤200&from → {items:[Položka]}   nic nemění
+POST /announcements {stationIds[],fileId,repeat 1–10} → {results:[{stationId,ok,error}]} · POST /announcements/stop {stationIds[]}
+```
+Playlist: `{id,name,enabled,kind:'rotation'|'songs'|'minutes'|'hourly'|'plan',order:'shuffle'|'random'|'sequential',weight,everySongs,everyMinutes,atMinute,interrupt,music,days[1–7],fromTime,toTime,fileIds[],categories[],folders[],trackCount,seconds}`. Znělky mají `music:false`: nejsou v historii ani v názvu ve streamu.
+Položka: `{id,trackId,playlistId,artist,title,seconds,playAt(ms),music,by,plan}`.
+Zdroj stanice `kind:'autodj'` má `autodj:{crossfadeSeconds,artistMinutes,titleMinutes}`; na stanici je nejvýš jeden. Fronta potřebuje běžící server, jinak `503 node_offline`.
+
+### Program a moderátoři
+```
+GET|POST /stations/{id}/programmes · PUT|DELETE /stations/{id}/programmes/{programmeId}
+PUT /stations/{id}/programmes/{programmeId}/days/{YYYY-MM-DD} {cancelled?|startTime?,durationMinutes?,title?,host?,refId?} · DELETE = zpět podle pravidelného programu
+GET  /stations/{id}/schedule?from&to(≤62 dní) → {timezone,items:[{programmeId,date,from,to,title,host,description,kind,refId,podcastId}],collisions[],current}
+POST /stations/{id}/schedule/propose → {programmes:[Pořad bez id],basedOn:{listenersKnown}}   nic neuloží, UI je po potvrzení založí jednotlivě
+GET|POST /stations/{id}/djs · PUT|DELETE /stations/{id}/djs/{djId}   heslo jen v odpovědi na založení
+GET  /stations/{id}/dj-sessions → stránka [{id,djId,name,from,to,recorded}]
+GET|POST /stations/{id}/sftp-users {username,password?,publicKey?,enabled} · DELETE …/{userId}   heslo jen v odpovědi na založení; reachable=false: port je zvenku zavřený
+```
+Pořad: `{id,title,host,description,kind:'info'|'playlist'|'source'|'live',refId,days[],date,startTime,durationMinutes,validFrom,validTo,outputIds[],podcastId,recordInput,color}`; `days` nebo `date`, ne obojí. `refId` je playlist, zdroj nebo moderátor podle `kind`.
+Moderátor: `{id,name,username,mountName,enabled,windows:[{days,from,to}],onlySchedule,record,live}`.
+Přidání nebo smazání moderátora a zdroje AutoDJ krátce odpojí posluchače, vše ostatní ne.
+
+### Metadata a napojení
+```
+GET|PUT /stations/{id}/metadata/settings {inputs[],rules[],normalise:{swap,brackets,caps},delaySeconds,artworkLookup,dlsTemplate,dlsIdle}
+POST /stations/{id}/metadata/test {input?|sample?,rules,normalise} → {ok,error,raw,values,result}   result=null: skladba se skryje
+POST /stations/{id}/metadata/push-key → {token,url}   jen jednou · POST /metadata/push?token= {artist,title,album,artworkUrl,isrc}   bez přihlášení
+GET  /stations/{id}/metadata/dls → {text,tags,url,slideUrl}
+GET  /integrations/types → {triggers[],defaultTemplates,placeholders[],types:[{type,fields:[{name,required,secret}],usesTemplate,…}]}   formulář skládej z toho
+GET|POST /integrations?stationId · PUT|DELETE /integrations/{id} · POST /integrations/{id}/test → {ok,error,httpStatus,text}
+GET  /integrations/{id}/deliveries → stránka · POST /integrations/{id}/deliveries/{deliveryId}/retry
+```
+Vstup: `{id,type:'icy'|'push'|'http-json'|'http-xml'|'http-text',enabled,url,headers,map:{artist,title,album,artworkUrl,isrc},intervalSeconds,staleAfterMinutes,state:{lastTitleAt,checkedAt,error,value}}`, pořadí = priorita. Pravidlo: `{field:'artist'|'title'|'both',match,regex,action:'replace'|'hide',value}`.
+Napojení: `{id,stationId|null=všechny,name,type,enabled,triggers[],template,minMinutes,config,lastDelivery}`; tajná pole se vracejí jako `********` a s touto hodnotou se dají uložit beze změny.
+Spouštěče: song-changed, song-changed-live, programme-start, live-connect, live-disconnect, station-online, station-offline, listener-gained, listener-lost, listener-session, incident-opened, incident-resolved, request, episode-published.
+RadioHub a RegioPLAY posílají obecný JSON, dokud nebude jejich přesný popis.
+
+### Přístup posluchačů
+```
+GET|PUT /stations/{id}/access {countryMode:'off'|'allow'|'deny',countries[ISO2],allowNetworks[],denyNetworks[],tokenRequired,maxPerIp}  + jen čtení countryDatabase, notCovered['hls']
+POST /stations/{id}/access/links {validHours} → {token,expiresAt,query} · POST /stations/{id}/access/revoke
+GET|POST /system/geo   (admin; multipart soubor .mmdb)
+```
+Chyba `no_database`: nejdřív nahrát databázi zemí. Odmítnutý posluchač dostane od serveru 401.
+
+### Podcasty a veřejné stránky
+```
+GET|POST /stations/{id}/podcasts {slug,title,description,author,email,language,category,explicit,artworkUrl,website,autoPublish,keepEpisodes,public,rightsConfirmed} + feedUrl,pageUrl,episodes · PUT|DELETE …/{podcastId}
+GET|POST …/{podcastId}/episodes   POST {title,description,from,to,point:'input'|'output'} = střih z archivu
+PUT|DELETE …/episodes/{episodeId} {title,description,chapters:[{start,title}],artworkUrl,status:'draft'|'published'} · GET …/audio
+GET|PUT /stations/{id}/public-page {customCss,defaultArtworkUrl,installable,showSchedule,showHistory,podcasts,chromecast,bearers[],requests:{enabled,moderated,perHour,categories[]},onDemand:{enabled,rightsConfirmed,playlistIds[],allowDownload}} + urls{},embed · POST …/logo
+GET /stations/{id}/requests?status=waiting|accepted|rejected|played · POST /stations/{id}/requests/{requestId} {accept}
+GET|PUT /stations/{id}/custom-script {enabled,code} · POST …/check → {valid,error}   (jen admin)
+```
+Epizoda: `{id,podcastId,title,status:'preparing'|'draft'|'published'|'failed',description,seconds,recordedAt,publishedAt,chapters,artworkUrl,downloads,error,clipId}`. Bez `rightsConfirmed` skončí zveřejnění chybou `409 rights_not_confirmed`.
+Bez přihlášení: `/player/{slug}[/schedule|/history|/requests|/on-demand|/podcasts]`, `/podcasts/{slug}[/feed.xml]`, `/public/stations/{slug}/{schedule,on-demand,requests,dls.txt,slide,spi/SI.xml,spi/YYYYMMDD_PI.xml}`.
+
+## 16. Publikum, hudba a reporty [E3, hotovo]
+Čtení `stats:read`; všude `?from&to` (ISO). Klíče: `audience`, `music`, `reports`.
+```
+GET /stations/{id}/audience/summary → {listeningHours,averageListeners,peak,peakAt,sessions,uniqueListeners,averageSessionSeconds,medianSessionSeconds,bytesOut,shortSessions,excludedBots,before:{totéž}}
+GET /stations/{id}/audience/devices|os|apps|countries|regions|cities → {items:[{key,value(hodiny),sessions,listeners,share}],estimated,available}   available=false: chybí databáze zemí
+GET …/retention → {sessions,points:[{minutes,share}]} · …/new-vs-returning → {listeners,returning,new,repeated,historyFrom,reliable}
+GET …/heatmap → {items:[{weekday 1–7,hour,value}]} · …/flow?step → {points:[{time,arrived,left}]} · …/programmes → {items[]} · …/forecast?days≤14 → {weeks,reliable,points:[{time,value,low,high}]}
+GET …/export?format=pdf|xlsx|csv&lang
+GET /audience → {items:[{stationId,name,…summary}]} · GET /audience/compare?stationIds=a,b&compareFrom&compareTo&step → {series:[{key,label,period:'main'|'compare',points:[{time,value,max}],summary}]}
+GET /stations/{id}/music/tracks|artists → {items} · …/rotation → {plays,titles,artists,playsPerTitle,shortestRepeats[],hours[]}
+GET …/music/impact → {items:[{artist,title,plays,listenerChange,expectedChange,difference,averageListeners,samples,reliable}]}
+GET …/music/report/check?type=osa|intergram → {songs,plays,complete,incomplete:[{artist,title,plays,missing[]}]}
+GET …/music/report?type&format=xlsx|csv|pdf&detail=songs|plays&lang   soubor
+GET|POST /reports · PUT|DELETE /reports/{id} · GET /reports/{id}/preview → {from,to,tables:[{block,title,head[],rows[][],chart?}]}
+POST /reports/{id}/run {send:'none'|'me'|'all',from?,to?} · GET /reports/{id}/runs · GET /reports/{id}/runs/{runId}/download
+```
+Report: `{id,name,stationIds[] (prázdné = všechny, které smí vidět),enabled,blocks[],format,period:'yesterday'|'last7days'|'lastWeek'|'lastMonth'|'thisMonth',schedule:'daily'|'weekly'|'monthly'|null,at,recipients[],language,compare,lastRunAt}`. Bloky: summary, trend, heatmap, devices, apps, countries, programmes, tracks, artists, rotation, impact, incidents, availability, osa, intergram. Uživatel stanice smí posílat jen na svou adresu.
+Podíly `share` a změny v `impact` jsou 0–1. Závazný formulář OSA a INTERGRAM server nezná, soubor má běžné údaje.
 
 ## 17. Obchod [E4] a inteligence [E5]
 ```
@@ -438,18 +517,7 @@ GET|POST /observatory/streams {name,url} → + {online,codec,bitrateKbps,uptime3
 ```
 
 ## 18. Doplňky podle AzuraCastu
-```
-[E2] GET|POST /auth/passkeys · POST /users/{id}/impersonate → {token} (zápis do auditu; Me.impersonatedBy) · GET /stations/{id}/storage (S) → {usedBytes, quotaBytes, byKind}
-[E3] GET /stations/{id}/library/browse?path= → {folders[],files:{id,path,artist,title,album,durationSeconds,artworkUrl,cueIn,cueOut,playlistIds[],customFields}[]} · POST …/library/{mkdir|rename|delete|bulk}
-     GET …/library/{fileId}/waveform → {points[]} · GET …/library/export.csv · POST …/library/import
-     GET|POST /stations/{id}/sftp-users · GET /stations/{id}/queue → {id,artist,title,playAt,playlist}[] · DELETE …/queue/{id} · POST /stations/{id}/skip
-     POST /stations/{id}/playlists/import (M3U/PLS) · GET /stations/{id}/dj-sessions → {id,djId,from,to,recordingUrl}[]
-     GET|PUT /stations/{id}/on-demand {enabled,rightsConfirmed,playlistIds[],allowDownload}
-     GET|POST /stations/{id}/connectors {type:'discord'|'mastodon'|'bluesky'|'telegram'|'tunein'|'radiode'|'matomo'|'google-analytics'|'webhook'|'email', triggers[], template, config}
-       triggers: song-changed, song-changed-live, listener-gained, listener-lost, live-connect, live-disconnect, station-online, station-offline
-     GET /player/{slug}/{schedule|history|requests}   vložitelné stránky · GET|PUT /stations/{id}/public-page {customCss, defaultArtworkUrl, installable}
-     GET|PUT /stations/{id}/custom-script {code} · POST …/custom-script/check → {valid, errors[]}   jen admin
-```
+Hotové části jsou v 15c a 16. Zbývá: passkey, přihlášení za jiného uživatele, webové studio, voice tracking.
 
 ## 19. Co přibylo při stavbě (server ho už vrací)
 - **První spuštění**: jednorázový kód vypíše instalace, `POST /setup {token, username, password}`.
@@ -462,3 +530,68 @@ GET|POST /observatory/streams {name,url} → + {online,codec,bitrateKbps,uptime3
 - `restartRequired` a `requiresRestart` jsou v této verzi vždy `false`.
 - `GET /system/features` → `{features:{klíč:boolean}}`. Hotové: `stations, instances, nodes, routing, encoders, processing, media, metadata, inspector, statistics, players, users, customers, apikeys, domains, backups, logs, audit, docs`. Připravujeme: `monitoring, incidents, archive, autodj, audience, music, reports, automation, billing, ads, intelligence, dab, failover, digital-twin, observatory, quality, economics, encoders-monitoring`.
 - Názvy tlačítek, na které odkazuje dokumentace: *Znovu povolit / Allow again* (odstavený zdroj), *Automaticky / Automatic* (zrušení ručního přepnutí), *Zobrazit změny / Show changes*, *Použít / Apply*, *Obnovit / Restore*, *Vygenerovat nové heslo / Generate new password*, *Ověřit / Verify*, *Přidat uzel / Add node*, *Stáhnout CSV / Download CSV*.
+
+## 20. Odbavovací programy [hotovo]
+Klíč `playout`.
+
+### 1. Administrace (přihlášený uživatel)
+
+| Metoda a cesta | Oprávnění | Popis |
+|---|---|---|
+| `GET /stations/:id/playout` | `routing:read` | seznam napojení |
+| `POST /stations/:id/playout` | `stations:write` | tělo `{kind:"radioair"\|"generic", name?, sourceId?}`, odpověď 201 = napojení + tajný údaj |
+| `POST /stations/:id/playout/:linkId/code` | `stations:write` | nový kód nebo klíč, starý údaj generic přestane platit hned, RadioAir po spárování |
+| `DELETE /stations/:id/playout/:linkId` | `stations:write` | 204, klíč okamžitě neplatí |
+| `GET /stations/:id/as-run?from&to&kind&page&pageSize` | `stats:read` | log odvysílaného z programu |
+
+Napojení: `{id, kind, name, sourceId, paired, codeExpiresAt, app, appVersion, lastSeenAt, online, scheduleAt, state}`. `state` je poslední hlášení programu podle bodu 2, včetně neveřejné části `health`; před prvním hlášením `null`.
+
+Tajný údaj se vrací jen jednou:
+- `radioair`: `{code:"ABCD-EFGH-JKLM", connect:"https://host/connect#ABCD-EFGH-JKLM", expiresAt}`, platí 24 hodin a jednou
+- `generic`: `{token, updateUrl}`, trvalý
+
+Chyba `409 no_push_source`: stanice nemá zdroj druhu `push`. UI má nabídnout jeho založení.
+
+Řádek logu: `{startedAt, kind, artist, title, album, isrc, composer, lyricist, publisher, label, category, durationMs, playedMs, reason}`.
+
+### 2. ORCA RadioAir (hlavička `Authorization: Bearer orca_p_…`)
+
+| Metoda a cesta | Popis |
+|---|---|
+| `POST /playout/pair` `{code, app, version}` | bez klíče; vrací `{token, revision, station, encoder:{protocol,host,port,tls,mount,username,password}, playerUrl, publicUrl}`; chyba `400 invalid_code` |
+| `GET /playout/config` | totéž bez `token` |
+| `PUT /playout/state` | celý stav při změně, jinak každých 30 s; vrací `{missingImages[], intervalSeconds, configRevision, onAir, status, listeners}` |
+| `PUT /playout/images/:sha256` | samotný soubor JPEG, PNG nebo WebP do 5 MB, jen když ho server chtěl v `missingImages` |
+| `POST /playout/log` `{entries:[…≤1000]}` | opakované odeslání nevadí, záznam určuje `uid` |
+| `PUT /playout/schedule` `{days:[{date, items:[pořad]}]}` | vrací `{missingImages[]}` |
+| `PUT /playout/files/:name` | `SI.xml` nebo `YYYYMMDD_PI.xml` |
+
+Stav: `{app, station, now, next[], show, showNext, dls:{text,tags:[{type,start,length}],toggle,running}, rds:{ps,rt,pi,pty,tp,ta,tags}, weather, slide:{image,url,kind}, health:{mode,playing,silenceSeconds,queueLength,encoders[],alerts[]}}`.
+Položka: `{uid, kind, artist, title, album, year, isrc, composer, lyricist, publisher, label, category, durationMs, startedAt|startsAt, image, public, text}`. `image` je SHA-256 souboru, `public:false` znamená, že ji posluchači neuvidí.
+Druhy: song, jingle, spot, sweeper, voicetrack, asset, instant, bed, news, live, other.
+Když se změní `configRevision`, program si načte `/playout/config`. Odpověď 401 znamená, že je nutné nové spárování.
+
+### 3. Ostatní programy
+
+`GET` nebo `POST /playout/update?token=…` s parametry, formulářem nebo JSON. Pole: `artist, title, song, album, year, isrc, duration, kind, cover, next, dls, startedAt`. Odpověď je text `OK`. UTF-8 i Windows-1250.
+
+### 4. Veřejná data
+
+Před cestou je `/public/stations/:slug`.
+
+| Cesta | Obsah |
+|---|---|
+| `/on-air` | `{now, next[], show, showNext, dls, rds, weather, slide, station}` s adresami obrázků, nebo `null` |
+| `/history`, `/schedule` | historie, program |
+| `/now.txt`, `/dls.txt`, `/slide`, `/spi/:name` | text, DLS s DL Plus pro ODR-PadEnc, obrázek, SPI/EPG |
+| kanál událostí stanice | nová událost `on-air` se stejným obsahem |
+
+Obrázky: `/public/images/:sha256`, lze je ukládat natrvalo.
+Pravidlo: když hraje záložní zdroj nebo se program odmlčí, `on-air` je `null` a platí názvy ze zvuku.
+
+### 5. Obrazovky pro administraci
+
+1. **Stanice, Odbavovací program**: seznam napojení se stavem (online, verze, naposledy), tlačítka Připojit ORCA RadioAir a Jiný program. Po založení okno s adresou `connect` nebo `updateUrl`, tlačítko Kopírovat, odpočet platnosti a text, že se údaj znovu neukáže. Okno se u RadioAir samo změní na Připojeno, jakmile je `paired`.
+2. **Detail napojení**: co hraje s obalem, následující, pořad a moderátoři, náhled DLS se zvýrazněným interpretem a názvem, slide, RDS, stav programu (ticho, fronta, streamy, varování). Akce Nový kód a Odpojit s potvrzením.
+3. **Log odvysílaného**: tabulka s filtrem období a druhu.
+4. Nápověda stránky je v `hints.json` pod klíčem `playout`, kapitola dokumentace má slug `odbavovaci-programy`. Obojí česky i anglicky.

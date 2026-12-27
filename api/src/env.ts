@@ -22,6 +22,8 @@ export const env = {
   trustProxy: process.env.TRUST_PROXY === '1',
   /** How the API reaches Icecast on the same machine, for listening in the administration. */
   localNodeHost: process.env.ORCA_NODE_HOST ?? '127.0.0.1',
+  /** 0 = the file access over SFTP is off. */
+  sftpPort: Number(process.env.ORCA_SFTP_LISTEN ?? 0), sftpPublicPort: Number(process.env.ORCA_SFTP_PORT ?? 2022), sftpOpen: (process.env.ORCA_SFTP_BIND ?? '127.0.0.1') !== '127.0.0.1',
   smtpUrl: process.env.SMTP_URL ?? '',
   mailFrom: process.env.MAIL_FROM ?? '',
   /** Public name of this server, for example stream.example.org. */

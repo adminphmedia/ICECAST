@@ -1,0 +1,36 @@
+---
+title: Program a moderátoři
+summary: Týdenní program, který sám přepíná, a živé vstupy
+category: Program a hudba
+audience: all
+---
+## Pořad
+Pořad má název, moderátora, čas a délku. Opakuje se ve zvolené dny, nebo je jen v jeden den.
+
+| Co pořad dělá | Použití |
+|---|---|
+| Jen informace | ukáže se na webu a v aplikacích, vysílání nemění |
+| Playlist | AutoDJ hraje zvolený playlist |
+| Zdroj | v daný čas se přepne na zvolený zdroj, třeba na převzatý pořad |
+| Živě | v daný čas dostane přednost moderátor |
+
+Když zvolený zdroj v daný čas nevysílá, hraje se podle běžných priorit. Vysílání tedy nezůstane potichu.
+
+Program na osm dní dopředu má u sebe vysílací server. Plní ho i při výpadku administrace.
+
+## Výjimka a kolize
+Jeden den pořadu můžeš zrušit, posunout nebo přejmenovat a ostatní dny zůstanou. Když se dva pořady překryjí, program na to upozorní. Vyhraje ten, který začal později.
+
+**Navrhnout program** připraví týden ze stávajících playlistů a moderátorů. Neuloží se nic, dokud ho nepotvrdíš.
+
+## Moderátoři
+Každý moderátor má vlastní adresu, jméno a heslo pro svůj program (BUTT, Mixxx a další). Jakmile se připojí, jde do vysílání před ostatní zdroje.
+
+- **Povolené časy**: mimo ně se moderátor připojí, ale do vysílání se nedostane.
+- **Jen podle programu**: vysílat může pouze během svého pořadu.
+- **Nahrávat**: vstup najdeš v archivu a v historii vstupů.
+
+Přidání moderátora krátce odpojí posluchače, změna časů ne.
+
+## Odbavovací program
+Když pořady posílá ORCA RadioAir, program na webu se bere z něj. Vlastní program stanice má přednost.

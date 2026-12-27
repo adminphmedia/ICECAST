@@ -39,7 +39,7 @@ await until('title reaches Icecast', 8000, async () => (await api('GET', `/insta
 check('now playing', (await api('GET', `${S}/now-playing`)).artist === 'Ema & "spol."')
 for (const [n, x, ok] of [['MP3', l, true], ['HE-AAC v2', l2, true], ['Opus', l3, true]] as const) {
   check(`${n} listener never disconnected`, !x.ended && x.gaps < 3000, `longest pause ${x.gaps} ms`)
-  x.close(); const all = x.tones(), t = all.slice(all.findIndex(v => v > 0)), r = runs(t); check(`${n} heard A, B, A, B, A without silence`, ok && !t.slice(1, -1).some(v => v === 0) && /1000.*6[01]0.*1000.*6[01]0/.test(r), r)
+  x.close(); const all = x.tones(), t = all.slice(all.findIndex(v => v > 0)), r = runs(t); check(`${n} heard A, B, A, B, A without silence`, ok && !t.slice(1, -1).some(v => v === 0) && /A+[^AB]*B+[^AB]*A+[^AB]*B+[^AB]*A/.test(t.map(v => Math.abs(v - 1000) <= 40 ? 'A' : Math.abs(v - 600) <= 40 ? 'B' : '-').join('')), r)
 }
 await until('sessions are recorded', 15_000, async () => (await api('GET', `${S}/sessions`)).total === 3)
 const by = await api('GET', `${S}/breakdown?by=codec`); check('breakdown by codec', by.items.length === 3, by.items)

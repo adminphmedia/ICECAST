@@ -432,14 +432,14 @@
  },
  "metadata": {
   "title": "Song titles",
-  "what": "What listeners see as now playing.",
-  "how": "Titles come from the encoder, from the playout software through the API, or from you.",
+  "what": "Where the title comes from and how it is adjusted.",
+  "how": "The first input with a fresh title counts. A playout program comes before all of them.",
   "steps": [
-   "Turn on sending titles in the encoder.",
-   "Set a replacement text for times without a title.",
-   "Create an API key for the playout software."
+   "Order the inputs.",
+   "Try an input on a real answer.",
+   "Add rules for commercials and additions."
   ],
-  "docSlug": "metadata-a-prehravace"
+  "docSlug": "metadata"
  },
  "players": {
   "title": "Players",
@@ -642,18 +642,26 @@
   "docSlug": "archiv"
  },
  "audience": {
-  "title": "Audience Intelligence",
-  "what": "A detailed analysis of listening.",
-  "how": "This module is coming soon. Basic statistics, breakdowns and exports are already at the station.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "title": "Audience",
+  "what": "Who listens, when and for how long.",
+  "how": "Robots are not counted. The region and city are an estimate from the address.",
+  "steps": [
+   "Choose the period and comparison.",
+   "Look at retention and the time of day.",
+   "Download a table or PDF."
+  ],
+  "docSlug": "publikum"
  },
  "reports": {
   "title": "Reports",
-  "what": "Regular summaries by e-mail and as PDF.",
-  "how": "This module is coming soon. For now you can download data as CSV at the station.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "Your own report that can come by e-mail.",
+  "how": "It is made of blocks and contains only stations you may see.",
+  "steps": [
+   "Choose the blocks, period and format.",
+   "Send a test to yourself.",
+   "Set regular sending."
+  ],
+  "docSlug": "publikum"
  },
  "automation": {
   "title": "Automation",
@@ -685,10 +693,15 @@
  },
  "autodj": {
   "title": "AutoDJ",
-  "what": "Automatic playback according to a schedule.",
-  "how": "This module is coming soon. A playlist as a source already works.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Playlists the server plays by itself.",
+  "how": "The broadcasting server chooses the songs, so it plays without a studio and without the administration. The kind of a playlist says when its songs come.",
+  "steps": [
+   "Upload songs to the library.",
+   "Create a playlist and choose its kind.",
+   "Add an AutoDJ source to the station.",
+   "Check the preview of the next songs."
+  ],
+  "docSlug": "autodj"
  },
  "dab": {
   "title": "DAB+ broadcast",
@@ -769,5 +782,140 @@
    "Check that the link is online and the track matches."
   ],
   "docSlug": "odbavovaci-programy"
+ },
+ "library": {
+  "title": "Music library",
+  "what": "The songs of the station, their data and folders.",
+  "how": "The data are read from the file and the loudness is measured automatically. The composer and ISRC are needed for reports to collecting societies.",
+  "steps": [
+   "Upload files to a folder.",
+   "Fill in missing composers and ISRC.",
+   "Put songs into categories."
+  ],
+  "docSlug": "autodj"
+ },
+ "queue": {
+  "title": "Queue",
+  "what": "The songs that come next.",
+  "how": "The AutoDJ chooses the order. You can add, move, remove or skip anything.",
+  "steps": [
+   "Look at the next songs.",
+   "Add a song to the beginning.",
+   "Skip the one that is playing."
+  ],
+  "docSlug": "autodj"
+ },
+ "announcements": {
+  "title": "Announcement",
+  "what": "A recording that plays at once over the broadcast.",
+  "how": "It plays on the chosen stations and the programme then returns. Song titles do not change.",
+  "steps": [
+   "Choose a recording from the files.",
+   "Choose the stations.",
+   "Start it and listen."
+  ],
+  "docSlug": "autodj"
+ },
+ "schedule": {
+  "title": "Schedule",
+  "what": "A weekly plan that switches the broadcast by itself.",
+  "how": "The broadcasting server holds the plan for eight days. When the chosen source is silent, the usual priorities apply.",
+  "steps": [
+   "Add a programme and its time.",
+   "Choose whether it only informs or also switches.",
+   "Check collisions.",
+   "Set an exception for a single day."
+  ],
+  "docSlug": "program"
+ },
+ "djs": {
+  "title": "Presenters",
+  "what": "People who join the broadcast live.",
+  "how": "Each has their own sign-in. Once connected in an allowed time, they go on air before other sources.",
+  "steps": [
+   "Create a presenter.",
+   "Give them the address, name and password.",
+   "Set the allowed times."
+  ],
+  "docSlug": "program"
+ },
+ "integrations": {
+  "title": "Connections",
+  "what": "Where the songs and events of the station are sent.",
+  "how": "An event starts a message made from a template. A failed one is repeated and each is in the history.",
+  "steps": [
+   "Choose a service and fill in the access.",
+   "Choose the events and the text.",
+   "Send a test.",
+   "Check the history of deliveries."
+  ],
+  "docSlug": "metadata"
+ },
+ "access": {
+  "title": "Who may listen",
+  "what": "Limits by country, network, ticket and connections.",
+  "how": "The broadcasting server decides. Connected listeners stay, and the limits do not apply to HLS.",
+  "steps": [
+   "Choose the limits.",
+   "Upload the GeoLite2 database before using countries.",
+   "Create a ticket for a partner."
+  ],
+  "docSlug": "pristup"
+ },
+ "music": {
+  "title": "Music",
+  "what": "What was played, how often and how listeners reacted.",
+  "how": "The effect of a song is compared with the usual change at that hour. Few plays mean an unreliable result.",
+  "steps": [
+   "Look at the most played songs.",
+   "Run the check of missing data.",
+   "Download the report for the collecting society."
+  ],
+  "docSlug": "publikum"
+ },
+ "podcasts": {
+  "title": "Podcasts",
+  "what": "Episodes from programmes and the archive.",
+  "how": "An episode with chapters appears after the programme. It is published only with confirmed rights.",
+  "steps": [
+   "Turn on recording of the station.",
+   "Create a podcast and confirm the rights.",
+   "Assign it to a programme in the schedule.",
+   "Register the feed with Spotify and Apple."
+  ],
+  "docSlug": "podcasty"
+ },
+ "public-page": {
+  "title": "Public pages",
+  "what": "The player, schedule and history for listeners.",
+  "how": "The pages use the colour and logo of the station. You can place each in your website.",
+  "steps": [
+   "Choose which pages are visible.",
+   "Set the default picture.",
+   "Copy the embed code."
+  ],
+  "docSlug": "verejne-stranky"
+ },
+ "requests": {
+  "title": "Song requests",
+  "what": "Songs the listeners asked for.",
+  "how": "An accepted request joins the AutoDJ queue as the next one.",
+  "steps": [
+   "Allow requests on the public page.",
+   "Choose categories and the limit.",
+   "Accept or reject a request."
+  ],
+  "docSlug": "verejne-stranky"
+ },
+ "sftp": {
+  "title": "SFTP access",
+  "what": "Uploading music straight from another program.",
+  "how": "Folders on the server match folders in the library. It is closed from outside until you open it in the installation.",
+  "steps": [
+   "Create an access and save the password.",
+   "Open port 2022 in the file .env.",
+   "Connect the music scheduling program."
+  ],
+  "docSlug": "autodj"
  }
 }

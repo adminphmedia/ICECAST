@@ -1,8 +1,11 @@
+import { accessOf, isLimited, tokenSecret, withToken } from './access.ts'
+import { geoSha } from './geo.ts'
 import { createHash } from 'node:crypto'
 import { q, one, type Row } from './db.ts'
 import { decrypt, derive } from './crypto.ts'
 import { wakeNode } from './live.ts'
 import { mergeRules, SERVER_PROBLEMS, type ArchiveStorage, type MonitorRules, type MonitorTarget, type ProbeTarget, type RecorderTarget } from './monitoring.ts'
+import { occurrences } from './schedule.ts'
 import { listenUrl } from './views.ts'
 import { type IcecastConfig, Mount, renderIcecast, renderKh, type RenderContext } from './icecast.ts'
 
@@ -13,10 +16,23 @@ export type DesiredState = {
   revision: number
   maintenance: boolean
   instances: { id: string; name: string; engine: string; port: number; adminUser: string; adminPassword: string; files: Record<string, string>; publicMounts: Record<string, { stationId: string | null; codec: string | null; bitrate: number | null }> }[]
-  stations: { id: string; name: string; script: string; playlists: Record<string, string[]>; media: { id: string; sha256: string; ext: string }[]; sources: Record<string, { instanceId: string; mountName: string }>; outputs: string[]; forced: { outputId: string | null; sourceId: string; untilAt: string | null }[]; monitor: MonitorTarget; recorders: RecorderTarget[] }[]
+  stations: { id: string; name: string; script: string; playlists: Record<string, string[]>; media: { id: string; sha256: string; ext: string }[]; sources: Record<string, { instanceId: string; mountName: string }>; outputs: string[]; forced: { outputId: string | null; sourceId: string; untilAt: string | null }[]; monitor: MonitorTarget; recorders: RecorderTarget[]
+    /** What the schedule of the next days puts on air. The agent follows it on its own, also without the API. */
+    plan: { from: string; to: string; sourceId: string | null; playlistId: string | null; outputIds: string[] | null }[]
+    /** When presenters may broadcast, by source. */
+    windows: Record<string, { from: string; to: string }[]>; dj: DjState | null; hls: { outputId: string; instanceId: string; mountName: string; segmentSeconds: number; bitrateKbps: number }[] }[]
   probes: ProbeTarget[]; probeSeconds: number
   storage: ArchiveStorage | null
+  /** Stations with a limited access, and the database of countries for them. */
+  gates: Record<string, { countryMode: 'off' | 'allow' | 'deny'; countries: string[]; allowNetworks: string[]; denyNetworks: string[]; tokenSecret: string | null; maxPerIp: number | null }>; geo: string | null
 }
+
+export type DjTrack = { id: string; ext: string; artist: string | null; title: string; seconds: number | null; cueIn: number | null; cueOut: number | null; gainDb: number; weight: number; category: string | null; folder: string }
+export type DjPlaylist = {
+  id: string; name: string; kind: 'rotation' | 'songs' | 'minutes' | 'hourly' | 'plan'; order: 'shuffle' | 'random' | 'sequential'; weight: number; everySongs: number; everyMinutes: number; atMinute: number; interrupt: boolean; music: boolean
+  days: number[]; fromTime: string | null; toTime: string | null; trackIds: string[]
+}
+export type DjState = { sourceId: string; timezone: string; crossfadeSeconds: number; artistMinutes: number; titleMinutes: number; playlists: DjPlaylist[]; tracks: DjTrack[] }
 
 export const NODE_DATA = '/data'
 export const engineSecret = (instanceId: string) => derive(`engine:${instanceId}`)
@@ -48,19 +64,26 @@ function processing(v: string, p: Row): string[] {
   if (!p?.enabled) return [`${v} = limit(threshold=-1., ${v})`]
   const out: string[] = []
   if (p.inputGainDb) out.push(`${v} = amplify(lin_of_dB(${f(p.inputGainDb)}), ${v})`)
+  if (p.balanceDb) out.push(`${v} = stereo.pan(${f(Math.max(-1, Math.min(1, p.balanceDb / 12)))}, ${v})`)
+  // Anything below 5 Hz is a fault of the sound card, not sound.
+  if (p.removeDc) out.push(`${v} = filter.iir.butterworth.high(frequency=5., order=1, ${v})`)
   if (p.highpassHz) out.push(`${v} = filter.iir.butterworth.high(frequency=${f(p.highpassHz)}, order=2, ${v})`)
   if (p.lowpassHz) out.push(`${v} = filter.iir.butterworth.low(frequency=${f(p.lowpassHz)}, order=2, ${v})`)
   for (const e of p.equalizer ?? []) if (e.gainDb) out.push(`${v} = filter.iir.eq.peak(frequency=${f(e.frequency)}, gain=${f(e.gainDb)}, q=${f(e.q)}, ${v})`)
+  if (p.agc?.enabled) out.push(`${v} = normalize(lufs=true, track_sensitive=false, target=${f(p.agc.targetLufs)}, up=${f({ slow: 30, medium: 10, fast: 4 }[p.agc.speed as string] ?? 10)}, down=${f({ slow: 1, medium: 0.4, fast: 0.1 }[p.agc.speed as string] ?? 0.4)}, gain_min=${f(-p.agc.maxGainDb)}, gain_max=${f(p.agc.maxGainDb)}, ${v})`)
+  if (p.multiband?.enabled && p.multiband.bands.length) out.push(`${v} = compress.multiband(limit=false, ${v}, [${[...p.multiband.bands].sort((a: Row, b: Row) => a.frequency - b.frequency).map((b: Row) => `{frequency=${f(b.frequency)}, attack=${f(b.attackMs)}, release=${f(b.releaseMs)}, ratio=${f(b.ratio)}, threshold=${f(b.thresholdDb)}, gain=${f(b.gainDb)}}`).join(', ')}])`)
   if (p.compressor?.enabled) out.push(`${v} = compress(threshold=${f(p.compressor.thresholdDb)}, ratio=${f(p.compressor.ratio)}, attack=${f(p.compressor.attackMs)}, release=${f(p.compressor.releaseMs)}, ${v})`)
   if (p.stereoWidth && p.stereoWidth !== 1) out.push(`${v} = stereo.width(${f(p.stereoWidth - 1)}, ${v})`)
   if (p.normalize?.enabled) out.push(`${v} = normalize(lufs=true, track_sensitive=false, target=${f(p.normalize.targetLufs)}, ${v})`)
+  // The program and its presets are copied by the administrator to /data/tools; it is not part of this server.
+  if (p.stereoTool?.enabled) out.push(`${v} = if file.exists("${NODE_DATA}/tools/stereo_tool") then (pipe(process=${liq(`${NODE_DATA}/tools/stereo_tool - - -q -s ${NODE_DATA}/tools/${p.stereoTool.preset}`)}, buffer=0.5, restart=true, restart_on_error=true, ${v}):source(audio=pcm(stereo))) else ${v} end`)
   if (p.outputGainDb) out.push(`${v} = amplify(lin_of_dB(${f(p.outputGainDb)}), ${v})`)
   // The limiter is always last and cannot be switched off: it protects against clipping.
   out.push(`${v} = limit(threshold=${f(p.limiter?.enabled ? Math.min(0, p.limiter.thresholdDb) : -1)}, ${v})`)
   return out
 }
 
-type Ctx = { instances: Row[]; sources: Row[]; outputs: Row[]; profiles: Map<string, Row>; allOutputs: Row[] }
+type Ctx = { schedule: Row[]; playlists: Row[]; instances: Row[]; sources: Row[]; outputs: Row[]; profiles: Map<string, Row>; allOutputs: Row[] }
 const portOf = (i: Row) => (i.active as IcecastConfig).listenSockets.find(s => s.type === 'normal' && !s.shoutcastCompat)!.port
 
 export function routesFor(station: Row, outputId: string, sources: Row[]): Row[] {
@@ -84,7 +107,7 @@ function sourceUrl(s: Row, ingest: Row, ctx: Ctx): string | null {
 
 export function stationScript(st: Row, ctx: Ctx): string {
   const sources = ctx.sources.filter(s => s.station_id === st.id && s.enabled)
-  const outputs = ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.profile_id && ['icecast', 'remote'].includes(o.data.type))
+  const outputs = ctx.outputs.filter(o => o.station_id === st.id && o.enabled && (o.data.type === 'hls' ? o.instance_id : o.profile_id && ['icecast', 'remote'].includes(o.data.type)))
   const ingest = ctx.instances[0]!
   const dir = `${NODE_DATA}/stations/${st.id}`
   const L = [
@@ -93,31 +116,45 @@ export function stationScript(st: Row, ctx: Ctx): string {
     'settings.log.stdout := true', 'settings.log.level := 3',
     'settings.server.socket := true', 'settings.server.socket.path := environment.get(default="/tmp/engine.sock", "ORCA_SOCKET")', 'settings.server.socket.permissions := 0o600', '',
   ]
-  const usable: Row[] = []
+  const usable: Row[] = [], djs: string[] = []
   sources.forEach((s, i) => {
     const n = `s${i}`, d = s.data
     if (d.kind === 'playlist') {
       if (!d.playlist?.fileIds?.length) return
       L.push(`${n} = playlist(id=${liq(`in_${s.id}`)}, mode=${liq(d.playlist.mode === 'random' ? 'randomize' : 'normal')}, reload_mode="watch", ${liq(`${dir}/${s.id}.m3u`)})`)
+    } else if (d.kind === 'autodj') {
+      L.push(`dj${i} = orca_dj(name=${liq(s.id)}, fade=${f(d.autodj?.crossfadeSeconds ?? 3)})`, `${n} = dj${i}.source`)
+      djs.push(`dj${i}`)
+    } else if (d.kind === 'pull' && !/^https?:/.test(d.url) || d.kind === 'pull' && /\.m3u8(\?|$)/.test(d.url) || d.demux) {
+      // SRT, RTMP, RTSP, RTP, HLS and video: FFmpeg opens them and only the sound is used.
+      L.push(`${n} = (input.ffmpeg(id=${liq(`in_${s.id}`)}, self_sync=false, max_buffer=5., poll_delay=2., ${/^(srt|rtmps?|https?):/.test(d.url) ? 'int_args=[("rw_timeout", 10000000)], ' : ''}${liq(ffmpegUrl(d.url))}):source(audio=pcm(stereo)))`)
     } else {
       const url = sourceUrl(s, ingest, ctx)
       if (!url) return
       L.push(`${n} = input.http(id=${liq(`in_${s.id}`)}, self_sync=false, max_buffer=5., poll_delay=2., timeout=${f(d.connectTimeout ?? 10)}, user_agent="ORCA-Engine/1.0", ${liq(url)})`)
     }
     // Everything downstream is stereo; mono studios are upmixed here.
-    L.push(`g${i} = orca_guard(name=${liq(s.id)}, silence_db=${f(d.silenceThresholdDb ?? -50)}, silence_seconds=${f(d.kind === 'playlist' ? 0 : d.silenceSeconds ?? 0)}, recovery=${f(d.kind === 'playlist' ? 0 : d.recoverySeconds ?? 30)}, max_switches=${d.kind === 'playlist' ? 0 : st.routing.maxSwitchesPer10Min ?? 3}, ${n})`)
+    L.push(`g${i} = orca_guard(name=${liq(s.id)}, silence_db=${f(d.silenceThresholdDb ?? -50)}, silence_seconds=${f(['playlist', 'autodj'].includes(d.kind) ? 0 : d.silenceSeconds ?? 0)}, recovery=${f(['playlist', 'autodj'].includes(d.kind) || d.dj ? 0 : d.recoverySeconds ?? 30)}, max_switches=${['playlist', 'autodj'].includes(d.kind) ? 0 : st.routing.maxSwitchesPer10Min ?? 3}${typeof d.matchLufs === 'number' ? `, match_lufs=${f(d.matchLufs)}` : ''}${d.dj ? ', scheduled=true' : ''}, ${n})`)
     usable.push({ ...s, var: `g${i}` })
   })
   L.push('')
+  L.push('ins = orca_inserts()', '')
   // Every output has its own switch: any of them can be moved to another source without restarting the engine.
   // Manual selections live in files next to the script, so changing them does not change the script either.
   outputs.forEach((o, k) => {
-    const v = `p${k}`, sw = `sw${k}`, p = ctx.profiles.get(o.profile_id)!, d = o.data
-    L.push(`${sw} = orca_switch(outputs=[${liq(o.id)}], forced=orca_saved(${liq(`${dir}/forced-${o.id}`)}), crossfade=${f(st.routing.crossfadeSeconds ?? 0.5)}, [${routesFor(st, o.id, usable).map(s => s.var).join(', ')}])`)
+    const v = `p${k}`, sw = `sw${k}`, p = ctx.profiles.get(o.profile_id) ?? { data: { channels: 2 } } as Row, d = o.data
+    L.push(`${sw} = orca_switch(outputs=[${liq(o.id)}], forced=orca_saved(${liq(`${dir}/forced-${o.id}`)}), crossfade=${f(st.routing.crossfadeSeconds ?? 0.5)}, inserts=[ins], [${routesFor(st, o.id, usable).map(s => s.var).join(', ')}])`)
     L.push(`${v} = ${sw}.source`, ...processing(v, st.processing))
     if (d.gainDb) L.push(`${v} = limit(threshold=-1., amplify(lin_of_dB(${f(d.gainDb)}), ${v}))`)
     if (d.delaySeconds) L.push(`${v} = delay_line(${f(d.delaySeconds)}, ${v})`)
+    if (st.data.customScript?.enabled) L.push(...String(st.data.customScript.code).replace(/\r/g, '').split('\n').map(x => k ? '' : x).filter(Boolean), `${v} = custom(${v})`)
     L.push(`${v} = mksafe(${v})`)
+    if (d.type === 'hls') {
+      const seg = d.hls?.segmentSeconds ?? 4, keep = Math.max(5, Math.round((d.hls?.windowMinutes ?? 1) * 60 / seg)), list = [...new Set((d.hls?.bitratesKbps ?? [128]) as number[])].sort((a, b) => a - b)
+      const dirHls = `${NODE_DATA}/web${o.mount_name}`
+      L.push(`output.file.hls(id=${liq(`out_${o.id}`)}, playlist="live.m3u8", segment_duration=${f(seg)}, segments=${keep}, segments_overhead=5, perm=0o644, dir_perm=0o755, persist_at=${liq(`${dirHls}/state.json`)}, on_start=fun () -> orca_event("output-up", [("output", ${liq(o.id)})]), ${liq(dirHls)}, [${list.map(b => `("a${b}", %ffmpeg(format="mpegts", %audio(codec="aac", b="${b}k", ar=${d.hls?.sampleRate ?? 48000}, channels=2)).{id3=true})`).join(', ')}], ${v})`, '')
+      return
+    }
     if (p.data.channels === 1) L.push(`${v} = mean(${v})`)
     const shout = d.type === 'remote' && d.remote.protocol === 'shoutcast'
     const common = `id=${liq(`out_${o.id}`)}, name=${liq(st.name)}, genre=${liq(st.data.genre ?? '')}, url=${liq(st.data.website ?? '')}, public=${!!d.public}${shout ? '' : `, description=${liq(st.data.description ?? '')}, format=${liq(mimeOf[p.data.codec]!)}`}, on_connect=fun () -> orca_event("output-up", [("output", ${liq(o.id)})]), on_disconnect=fun () -> orca_event("output-down", [("output", ${liq(o.id)})])`
@@ -130,9 +167,40 @@ export function stationScript(st: Row, ctx: Ctx): string {
     }
     L.push('')
   })
-  L.push(`orca_control(station=${liq(st.data.fallbackTitle || st.name)}, guards=[${usable.map(s => s.var).join(', ')}], switches=[${outputs.map((_, k) => `sw${k}`).join(', ')}])`)
+  L.push(`orca_control(station=${liq(st.data.fallbackTitle || st.name)}, guards=[${usable.map(s => s.var).join(', ')}], switches=[${outputs.map((_, k) => `sw${k}`).join(', ')}], djs=[${djs.join(', ')}], inserts=[ins])`)
   if (!outputs.length) L.push('output.dummy(blank())')
   return L.join('\n') + '\n'
+}
+
+/** SRT is told to wait for the studio instead of calling it when the address has no server name. */
+const ffmpegUrl = (u: string) => /^srt:\/\/(0\.0\.0\.0|\[::\]|):/.test(u) && !/mode=/.test(u) ? `${u}${u.includes('?') ? '&' : '?'}mode=listener` : u
+
+/** Programmes, times of presenters and music for the agent. Eight days ahead, renewed every day. */
+function programme(st: Row, ctx: Ctx, sources: Row[], media: Row[]) {
+  const tz = st.data.timezone || 'Europe/Prague', now = new Date(), list = occurrences(ctx.schedule.filter(r => r.station_id === st.id), new Date(now.getTime() - 60e3), new Date(now.getTime() + 8 * 86400e3), tz), auto = sources.find(s => s.data.kind === 'autodj')
+  const span = (o: { from: Date; to: Date }) => ({ from: o.from.toISOString(), to: o.to.toISOString() })
+  const plan = list.filter(o => o.kind !== 'info' && o.kind !== 'live').map(o => ({ ...span(o), sourceId: o.kind === 'source' ? o.refId : auto?.id ?? null, playlistId: o.kind === 'playlist' ? o.refId : null, outputIds: o.outputIds })).filter(o => o.sourceId && sources.some(s => s.id === o.sourceId))
+  const windows: Record<string, { from: string; to: string }[]> = {}
+  for (const s of sources.filter(s => s.data.dj)) {
+    const w = (s.data.dj.windows ?? []) as { days: number[]; from: string; to: string }[], always = !w.length && !s.data.dj.onlySchedule
+    // Ten minutes before the programme they can already connect.
+    windows[s.id] = always ? [{ from: '2000-01-01T00:00:00Z', to: '2100-01-01T00:00:00Z' }] : [
+      ...occurrences(w.map((x, i) => ({ id: String(i), data: { days: x.days, date: null, startTime: x.from, durationMinutes: ((Number(x.to.slice(0, 2)) * 60 + Number(x.to.slice(3)) - Number(x.from.slice(0, 2)) * 60 - Number(x.from.slice(3)) + 1440) % 1440) || 1440, exceptions: {} } })), now, new Date(now.getTime() + 8 * 86400e3), tz).map(span),
+      ...list.filter(o => o.kind === 'live' && o.refId === s.id).map(o => ({ from: new Date(o.from.getTime() - 600e3).toISOString(), to: o.to.toISOString() })),
+    ]
+  }
+  const music = media.filter(m => m.station_id === st.id && m.kind === 'music')
+  const dj: DjState | null = auto ? {
+    sourceId: auto.id, timezone: tz, crossfadeSeconds: auto.data.autodj?.crossfadeSeconds ?? 3, artistMinutes: auto.data.autodj?.artistMinutes ?? 30, titleMinutes: auto.data.autodj?.titleMinutes ?? 120,
+    playlists: ctx.playlists.filter(p => p.station_id === st.id && p.enabled).map(p => ({ id: p.id, name: p.name, ...p.data, trackIds: playlistTracks(p, music).map(m => m.id) })),
+    tracks: music.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: m.meta.artist ?? null, title: m.meta.title ?? m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: m.meta.weight ?? 1, category: m.meta.category ?? null, folder: m.meta.folder ?? '' })),
+  } : null
+  return { plan, windows, dj }
+}
+/** Chosen songs in their order, then everything from the chosen categories and folders. */
+export function playlistTracks(p: Row, music: Row[]): Row[] {
+  const own = (p.data.fileIds as string[]).map(id => music.find(m => m.id === id)).filter((m): m is Row => !!m), has = new Set(own.map(m => m.id))
+  return [...own, ...music.filter(m => !has.has(m.id) && ((p.data.categories ?? []).includes(m.meta.category) || (p.data.folders ?? []).some((f: string) => m.meta.folder === f || (m.meta.folder ?? '').startsWith(`${f}/`))))]
 }
 
 /** Mounts and relays that belong to stations. They are added to what the admin wrote by hand. */
@@ -160,6 +228,7 @@ export function managedMounts(inst: Row, ctx: Ctx, stations: Row[]): { mounts: M
         managed: true, stationId: st.id, mountName: o.mount_name, username: 'source', password: outputSecret(o.id), // Our own monitor, recorder and check must not take places of listeners.
         maxListeners: limits.length && Math.min(...limits) > 0 ? Math.min(...limits) + 3 : limits.length ? 0 : null, streamName: st.name, streamDescription: st.data.description || null,
         streamUrl: st.data.website || null, genre: st.data.genre || null, bitrate: p?.data.bitrateKbps ? String(p.data.bitrateKbps) : null, contentType: p ? mimeOf[p.data.codec] : null, public: o.data.public ? 'yes' : 'no', hidden: !o.data.public, charset: 'UTF-8',
+        roles: isLimited(accessOf(st)) ? [{ name: 'gate', type: 'url', matchMethods: ['get', 'post'], options: { clientAdd: `http://127.0.0.1:${GATE_PORT}/gate/${st.id}`, clientRemove: `http://127.0.0.1:${GATE_PORT}/gate/${st.id}` } }] : [],
         // About five seconds of audio for a quick start. The server-wide size would mean a long delay at low bitrates.
         burstSize: p?.data.bitrateKbps ? Math.max(16384, p.data.bitrateKbps * 625) : null,
       }))
@@ -186,7 +255,8 @@ async function context(nodeId: string): Promise<{ ctx: Ctx; stations: Row[] }> {
   const outputs = await q('select * from outputs where station_id = any($1) or instance_id = any($2) order by position, id', [ids, instances.map(i => i.id)])
   const allOutputs = await q('select o.*, i.active, n.public_host from outputs o join instances i on i.id=o.instance_id join nodes n on n.id=i.node_id order by o.position')
   const profiles = new Map((await q('select * from encoder_profiles')).map(p => [p.id as string, p]))
-  return { ctx: { instances, sources, outputs, profiles, allOutputs }, stations }
+  const [schedule, playlists] = await Promise.all([q('select * from programmes where station_id=any($1)', [ids]), q('select * from playlists where station_id=any($1) order by position, id', [ids])])
+  return { ctx: { schedule, playlists, instances, sources, outputs, profiles, allOutputs }, stations }
 }
 
 export const renderContext = (inst: Row, cert: boolean): RenderContext => ({
@@ -217,6 +287,7 @@ export async function render(inst: Row, base: IcecastConfig): Promise<string> {
 }
 
 // Icecast compares a 32-character hex value as MD5. The list itself is stored encrypted; this file exists only on the node.
+export const GATE_PORT = 7990
 const htpasswd = (pw: string) => createHash('md5').update(pw).digest('hex')
 
 const fileRef = (m: Row) => ({ id: m.id as string, sha256: m.sha256 as string, ext: (m.name.match(/\.[a-z0-9]{2,5}$/i)?.[0] ?? '').toLowerCase() })
@@ -237,10 +308,11 @@ export const recordingDefaults = { enabled: false, points: ['output'] as ('input
 export const isActive = (st: Row) => st.active && !(st.expires_at && st.expires_at < new Date())
 
 async function probes(nodeId: string): Promise<ProbeTarget[]> {
-  const rows = await q(`select o.id, o.station_id, o.mount_name, i.active, n.id node, n.public_host from outputs o join stations s on s.id=o.station_id join instances i on i.id=o.instance_id join nodes n on n.id=i.node_id
-    where o.enabled and s.active and (s.expires_at is null or s.expires_at>now()) and not n.maintenance order by o.id`)
+  const rows = await q(`select o.id, o.station_id, o.mount_name, i.active, n.id node, n.public_host, s.access from outputs o join stations s on s.id=o.station_id join instances i on i.id=o.instance_id join nodes n on n.id=i.node_id
+    where o.enabled and o.data->>'type'='icecast' and s.active and (s.expires_at is null or s.expires_at>now()) and not n.maintenance order by o.id`)
   // A server without a public name can only be checked from itself.
-  return rows.filter(o => o.node === nodeId || (o.public_host && o.public_host !== 'localhost')).map(o => ({ id: o.id, stationId: o.station_id, url: listenUrl(o.public_host, portOf(o), o.mount_name) }))
+  return rows.filter(o => o.node === nodeId || (o.public_host && o.public_host !== 'localhost')).map(o => ({ id: o.id, stationId: o.station_id, // Our own check comes from another server and needs a ticket too.
+    url: withToken(listenUrl(o.public_host, portOf(o), o.mount_name), { id: o.station_id, access: o.access }, new Date('2099-01-01')) }))
 }
 
 export async function desiredState(nodeId: string): Promise<DesiredState> {
@@ -248,7 +320,8 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
   const { ctx, stations } = await context(nodeId)
   const media = await q('select * from media_files where station_id = any($1)', [stations.map(s => s.id)])
   const general = await monitoringSettings()
-  const out: DesiredState = { probes: await probes(nodeId), probeSeconds: general.probeSeconds, storage: await archiveStorage(), revision: node.desired_revision, maintenance: node.maintenance, instances: [], stations: [], webFiles: (await q('select * from media_files where station_id is null')).map(fileRef) }
+  const out: DesiredState = { gates: Object.fromEntries(stations.map(st => [st, accessOf(st)] as const).filter(([, a]) => isLimited(a)).map(([st, a]) => [st.id, { countryMode: a.countryMode, countries: a.countries, allowNetworks: a.allowNetworks, denyNetworks: a.denyNetworks, tokenSecret: a.tokenRequired ? tokenSecret(st) : null, maxPerIp: a.maxPerIp }])), geo: geoSha(),
+    probes: await probes(nodeId), probeSeconds: general.probeSeconds, storage: await archiveStorage(), revision: node.desired_revision, maintenance: node.maintenance, instances: [], stations: [], webFiles: (await q('select * from media_files where station_id is null')).map(fileRef) }
   for (const inst of ctx.instances) {
     const active = inst.active as IcecastConfig
     const files: Record<string, string> = { 'icecast.xml': await render(inst, active) }
@@ -267,7 +340,7 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
     for (const m of active.mounts) if (m.mountName) publicMounts[m.mountName] = { stationId: m.stationId, codec: null, bitrate: null }
     for (const o of ctx.outputs.filter(o => o.instance_id === inst.id && o.enabled)) {
       const p = o.profile_id ? ctx.profiles.get(o.profile_id)?.data : null
-      publicMounts[o.mount_name] = { stationId: o.station_id, codec: p?.codec ?? null, bitrate: p?.bitrateKbps ?? null }
+      publicMounts[o.mount_name] = o.data.type === 'hls' ? { stationId: o.station_id, codec: 'aac', bitrate: Math.max(...(o.data.hls?.bitratesKbps ?? [128])) } : { stationId: o.station_id, codec: p?.codec ?? null, bitrate: p?.bitrateKbps ?? null }
     }
     out.instances.push({ id: inst.id, name: inst.name, engine: inst.engine, port: portOf(inst), adminUser: active.authentication.adminUser, adminPassword: active.authentication.adminPassword ?? '', files, publicMounts })
   }
@@ -289,7 +362,8 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
       id: st.id, name: st.name, script: stationScript(st, ctx), media: files,
       playlists: Object.fromEntries(sources.filter(s => s.data.kind === 'playlist').map(s => [s.id, (s.data.playlist?.fileIds ?? []).map((id: string) => files.find(x => x.id === id)).filter(Boolean).map((x: { id: string; ext: string }) => `${NODE_DATA}/stations/${st.id}/media/${x.id}${x.ext}`)])),
       sources: Object.fromEntries(sources.filter(s => s.data.kind === 'push').map(s => [s.id, { instanceId: ctx.instances[0]!.id, mountName: s.data.mountName }])),
-      outputs: ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.profile_id).map(o => o.id),
+      outputs: ctx.outputs.filter(o => o.station_id === st.id && o.enabled && (o.profile_id || o.data.type === 'hls')).map(o => o.id), ...programme(st, ctx, sources, media),
+      hls: ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.data.type === 'hls' && o.instance_id).map(o => ({ outputId: o.id, instanceId: o.instance_id, mountName: o.mount_name, segmentSeconds: o.data.hls?.segmentSeconds ?? 4, bitrateKbps: Math.max(...(o.data.hls?.bitratesKbps ?? [128])) })),
       forced: st.routing.overrides ?? [],
     })
   }

@@ -25,10 +25,14 @@ services:
       MAIL_FROM: ${MAIL_FROM}
       TRUST_PROXY: "1"
       ORCA_NODE_HOST: host.docker.internal
+      ORCA_SFTP_LISTEN: "2022"
+      ORCA_SFTP_PORT: ${ORCA_SFTP_PORT:-2022}
+      ORCA_SFTP_BIND: ${ORCA_SFTP_BIND:-127.0.0.1}
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: [api:/data, ./state:/state:ro]
     # Only for this machine; the outside world goes through the web server.
-    ports: ["127.0.0.1:8080:8080"]
+    # Uploading music over SFTP is opened by ORCA_SFTP_BIND=0.0.0.0 in the file .env.
+    ports: ["127.0.0.1:8080:8080", "${ORCA_SFTP_BIND:-127.0.0.1}:${ORCA_SFTP_PORT:-2022}:2022"]
     logging: *log
   # Broadcasting. Does not depend on the services above: it goes on when they stop.
   node:

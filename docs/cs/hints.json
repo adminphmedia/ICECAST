@@ -432,14 +432,14 @@
  },
  "metadata": {
   "title": "Názvy skladeb",
-  "what": "Co se posluchačům ukazuje jako právě hraje.",
-  "how": "Názvy posílá enkodér, vysílací program přes API, nebo je zadáš ručně.",
+  "what": "Odkud se bere název skladby a jak se upraví.",
+  "how": "Platí první vstup s čerstvým názvem. Odbavovací program má přednost před všemi.",
   "steps": [
-   "Zapni posílání názvů v enkodéru.",
-   "Nastav náhradní text pro chvíle bez názvu.",
-   "Pro vysílací program vytvoř klíč API."
+   "Seřaď vstupy.",
+   "Vyzkoušej vstup na skutečné odpovědi.",
+   "Přidej pravidla pro reklamy a dodatky."
   ],
-  "docSlug": "metadata-a-prehravace"
+  "docSlug": "metadata"
  },
  "players": {
   "title": "Přehrávače",
@@ -642,18 +642,26 @@
   "docSlug": "archiv"
  },
  "audience": {
-  "title": "Audience Intelligence",
-  "what": "Podrobný rozbor poslechu.",
-  "how": "Tento modul připravujeme. Základní statistiky, rozpady a export už najdeš u stanice.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "title": "Publikum",
+  "what": "Kdo, kdy a jak dlouho poslouchá.",
+  "how": "Roboti se nepočítají. Kraj a město jsou odhad podle adresy.",
+  "steps": [
+   "Zvol období a srovnání.",
+   "Podívej se na udržení a denní dobu.",
+   "Stáhni tabulku nebo PDF."
+  ],
+  "docSlug": "publikum"
  },
  "reports": {
   "title": "Reporty",
-  "what": "Pravidelné přehledy e-mailem a v PDF.",
-  "how": "Tento modul připravujeme. Data si zatím stáhneš jako CSV u stanice.",
-  "steps": [],
-  "docSlug": "pro-stanici"
+  "what": "Vlastní sestava, která může chodit sama e-mailem.",
+  "how": "Skládá se z bloků a obsahuje jen stanice, které smíš vidět.",
+  "steps": [
+   "Vyber bloky, období a formát.",
+   "Pošli zkoušku sobě.",
+   "Nastav pravidelné odesílání."
+  ],
+  "docSlug": "publikum"
  },
  "automation": {
   "title": "Automatizace",
@@ -685,10 +693,15 @@
  },
  "autodj": {
   "title": "AutoDJ",
-  "what": "Automatické hraní podle programu.",
-  "how": "Tento modul připravujeme. Seznam skladeb jako zdroj už funguje.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Playlisty, ze kterých server hraje sám.",
+  "how": "Vybírá vysílací server, takže hraje i bez studia a bez administrace. Druh playlistu určuje, kdy se jeho skladby zařadí.",
+  "steps": [
+   "Nahraj skladby do knihovny.",
+   "Založ playlist a zvol jeho druh.",
+   "Přidej stanici zdroj AutoDJ.",
+   "Zkontroluj náhled dalších skladeb."
+  ],
+  "docSlug": "autodj"
  },
  "dab": {
   "title": "DAB+ vysílání",
@@ -769,5 +782,140 @@
    "Zkontroluj, že je napojení online a skladba souhlasí."
   ],
   "docSlug": "odbavovaci-programy"
+ },
+ "library": {
+  "title": "Knihovna hudby",
+  "what": "Skladby stanice, jejich údaje a složky.",
+  "how": "Údaje se přečtou ze souboru a hlasitost se změří sama. Autor a ISRC jsou potřeba pro hlášení OSA a INTERGRAM.",
+  "steps": [
+   "Nahraj soubory do složky.",
+   "Doplň chybějící autory a ISRC.",
+   "Zařaď skladby do kategorií."
+  ],
+  "docSlug": "autodj"
+ },
+ "queue": {
+  "title": "Fronta",
+  "what": "Skladby, které budou hrát jako další.",
+  "how": "Pořadí vybírá AutoDJ. Cokoli můžeš přidat, posunout, vyřadit nebo přeskočit.",
+  "steps": [
+   "Podívej se na další skladby.",
+   "Přidej skladbu na začátek.",
+   "Přeskoč tu, která hraje."
+  ],
+  "docSlug": "autodj"
+ },
+ "announcements": {
+  "title": "Hlášení",
+  "what": "Nahrávka, která hned zazní přes vysílání.",
+  "how": "Přehraje se na vybraných stanicích a program se pak vrátí. Názvy skladeb nemění.",
+  "steps": [
+   "Vyber nahrávku ze souborů.",
+   "Vyber stanice.",
+   "Spusť hlášení a poslechni si ho."
+  ],
+  "docSlug": "autodj"
+ },
+ "schedule": {
+  "title": "Program",
+  "what": "Týdenní plán pořadů, který sám přepíná vysílání.",
+  "how": "Plán na osm dní má u sebe vysílací server. Když zvolený zdroj nehraje, platí běžné priority.",
+  "steps": [
+   "Přidej pořad a jeho čas.",
+   "Zvol, zda jen informuje, nebo i přepíná.",
+   "Zkontroluj kolize.",
+   "Výjimku nastav u jednoho dne."
+  ],
+  "docSlug": "program"
+ },
+ "djs": {
+  "title": "Moderátoři",
+  "what": "Lidé, kteří se do vysílání připojují živě.",
+  "how": "Každý má vlastní přihlášení. Po připojení jde do vysílání před ostatní zdroje, pokud je v povoleném čase.",
+  "steps": [
+   "Založ moderátora.",
+   "Předej mu adresu, jméno a heslo.",
+   "Nastav povolené časy."
+  ],
+  "docSlug": "program"
+ },
+ "integrations": {
+  "title": "Napojení",
+  "what": "Kam se posílá, co stanice hraje a co se na ní děje.",
+  "how": "Událost spustí zprávu podle šablony. Nepovedená se opakuje a každá je v historii.",
+  "steps": [
+   "Vyber službu a vyplň přístup.",
+   "Zvol události a text.",
+   "Pošli zkoušku.",
+   "Zkontroluj historii odeslání."
+  ],
+  "docSlug": "metadata"
+ },
+ "access": {
+  "title": "Kdo smí poslouchat",
+  "what": "Omezení podle země, sítě, vstupenky a počtu spojení.",
+  "how": "Rozhoduje vysílací server. Připojeného posluchače změna neodpojí a na HLS omezení neplatí.",
+  "steps": [
+   "Zvol omezení.",
+   "U zemí nejdřív nahraj databázi GeoLite2.",
+   "Pro partnera vytvoř vstupenku."
+  ],
+  "docSlug": "pristup"
+ },
+ "music": {
+  "title": "Hudba",
+  "what": "Co se hrálo, jak často a jak na to posluchači reagovali.",
+  "how": "Vliv skladby se porovnává s obvyklou změnou v tu hodinu. Málo uvedení znamená nespolehlivý výsledek.",
+  "steps": [
+   "Podívej se na nejhranější skladby.",
+   "Spusť kontrolu chybějících údajů.",
+   "Stáhni hlášení pro OSA nebo INTERGRAM."
+  ],
+  "docSlug": "publikum"
+ },
+ "podcasts": {
+  "title": "Podcasty",
+  "what": "Epizody z pořadů a z archivu.",
+  "how": "Po konci pořadu vznikne epizoda s kapitolami. Zveřejní se jen s potvrzenými právy.",
+  "steps": [
+   "Zapni nahrávání stanice.",
+   "Založ podcast a potvrď práva.",
+   "Přiřaď ho k pořadu v programu.",
+   "Přihlas adresu kanálu do Spotify a Apple."
+  ],
+  "docSlug": "podcasty"
+ },
+ "public-page": {
+  "title": "Veřejné stránky",
+  "what": "Přehrávač, program a historie pro posluchače.",
+  "how": "Stránky mají barvu a logo stanice. Každou můžeš vložit do svého webu.",
+  "steps": [
+   "Zvol, které stránky jsou vidět.",
+   "Nastav výchozí obrázek.",
+   "Zkopíruj kód pro vložení."
+  ],
+  "docSlug": "verejne-stranky"
+ },
+ "requests": {
+  "title": "Přání posluchačů",
+  "what": "Skladby, o které si posluchači řekli.",
+  "how": "Schválené přání se zařadí do fronty AutoDJ jako další.",
+  "steps": [
+   "Povol přání na veřejné stránce.",
+   "Zvol kategorie a limit.",
+   "Schval nebo odmítni přání."
+  ],
+  "docSlug": "verejne-stranky"
+ },
+ "sftp": {
+  "title": "Přístup SFTP",
+  "what": "Nahrávání hudby přímo z jiného programu.",
+  "how": "Složky na serveru odpovídají složkám v knihovně. Zvenku je přístup zavřený, dokud ho neotevřeš v instalaci.",
+  "steps": [
+   "Založ přístup a ulož si heslo.",
+   "Otevři port 2022 v souboru .env.",
+   "Připoj program na plánování hudby."
+  ],
+  "docSlug": "autodj"
  }
 }

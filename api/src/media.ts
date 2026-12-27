@@ -3,7 +3,7 @@ import { createWriteStream } from 'node:fs'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
-import { Transform } from 'node:stream'
+import { type Readable, Transform } from 'node:stream'
 import type { MultipartFile } from '@fastify/multipart'
 import { one, type Row } from './db.ts'
 import { env } from './env.ts'
@@ -17,7 +17,8 @@ function looksLikeAudio(b: Buffer): boolean {
   return s.startsWith('ID3') || s.startsWith('OggS') || s.startsWith('fLaC') || (s.startsWith('RIFF') && s.slice(8) === 'WAVE') || s.slice(4, 8) === 'ftyp' || (b[0] === 0xff && (b[1]! & 0xe0) === 0xe0)
 }
 
-export async function storeMedia(file: MultipartFile, kind: string, stationId: string | null): Promise<Row> {
+type Incoming = Pick<MultipartFile, 'filename'> & { file: Readable & { truncated?: boolean } }
+export async function storeMedia(file: Incoming, kind: string, stationId: string | null): Promise<Row> {
   const name = file.filename.replaceAll(/[/\\\0-\x1f]/g, '_').slice(-200), ext = name.split('.').pop()!.toLowerCase()
   if (!TYPES[ext]) { file.file.resume(); throw invalid('file', 'unsupported_type', `Use one of: ${Object.keys(TYPES).join(', ')}`) }
   await mkdir(`${env.dataDir}/media`, { recursive: true })

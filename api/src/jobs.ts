@@ -7,6 +7,11 @@ import { sendHeartbeat, sendQueued } from './notify.ts'
 import { upkeep } from './routes/archive.ts'
 import { touchNode } from './compile.ts'
 import { cleanPlayout } from './playout.ts'
+import { sendDeliveries, startIntegrations, watchStations } from './integrations.ts'
+import { measureNew } from './library.ts'
+import { pollInputs } from './metadata.ts'
+import { autoEpisodes } from './podcasts.ts'
+import { dueReports } from './reports.ts'
 import { createBackup, deleteBackup } from './backup.ts'
 
 const offline = new Set<string>()
@@ -43,6 +48,11 @@ async function hourly(): Promise<void> {
   await q("delete from notifications where created_at < now()-interval '1 year'")
   await q('delete from tracks where time < now()-$1::interval', [days(s.statsRetentionDays)])
   await cleanPlayout(s.statsRetentionDays)
+  await q("delete from integration_deliveries where created_at < now()-interval '30 days'")
+  await q("delete from song_requests where created_at < now()-interval '90 days'")
+  await q("delete from artworks where checked_at < now()-interval '1 year'")
+  // The agents hold the programme of the next eight days. It is prolonged long before it runs out.
+  if (new Date().getUTCHours() % 12 === 0) for (const n of await q("select distinct s.node_id from stations s where exists (select 1 from programmes p where p.station_id=s.id) or exists (select 1 from sources x where x.station_id=s.id and jsonb_typeof(x.data->'dj')='object')")) await touchNode(n.node_id)
   await q('delete from events where time < now()-$1::interval', [days(s.statsRetentionDays)])
   await q('delete from listener_sessions where started_at < now()-$1::interval', [days(s.sessionRetentionDays)])
   // Only the network part is kept (first three numbers, or the first 48 bits of IPv6).
@@ -56,6 +66,7 @@ async function hourly(): Promise<void> {
 
 export function startJobs(log: FastifyBaseLogger): () => void {
   const run = (f: () => Promise<void>, ms: number) => { let busy = false; return setInterval(async () => { if (busy) return; busy = true; try { await f() } catch (err) { log.error({ err }, 'job') } finally { busy = false } }, ms) }
-  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000)]
+  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000)]
+  startIntegrations()
   return () => timers.forEach(clearInterval)
 }
