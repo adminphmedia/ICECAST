@@ -3,6 +3,7 @@ import { q, one } from './db.ts'
 import { settings } from './auth.ts'
 import { addEvent, live, nodeOnline } from './live.ts'
 import { touchNode } from './compile.ts'
+import { cleanPlayout } from './playout.ts'
 import { createBackup, deleteBackup } from './backup.ts'
 
 const offline = new Set<string>()
@@ -32,6 +33,7 @@ async function hourly(): Promise<void> {
   await q('delete from samples where bucket < now()-$1::interval', [days(s.statsRetentionDays)])
   await q('delete from node_samples where bucket < now()-$1::interval', [days(Math.min(s.statsRetentionDays, 180))])
   await q('delete from tracks where time < now()-$1::interval', [days(s.statsRetentionDays)])
+  await cleanPlayout(s.statsRetentionDays)
   await q('delete from events where time < now()-$1::interval', [days(s.statsRetentionDays)])
   await q('delete from listener_sessions where started_at < now()-$1::interval', [days(s.sessionRetentionDays)])
   // Only the network part is kept (first three numbers, or the first 48 bits of IPv6).

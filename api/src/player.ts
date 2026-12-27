@@ -26,7 +26,7 @@ img{width:72px;height:72px;border-radius:10px;object-fit:cover;background:var(--
 #play{flex:none;width:56px;height:56px;border:0;border-radius:50%;background:var(--brand);color:var(--on);cursor:pointer;display:grid;place-items:center}#play svg{width:24px;height:24px;fill:currentColor}
 :focus-visible{outline:3px solid var(--brand);outline-offset:3px}input{flex:1;min-width:0;accent-color:var(--brand);height:28px}select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;max-width:50%}
 a{color:var(--muted);font-size:14px}.nologo{grid-template-columns:1fr}
-</style></head><body><main class="${d.logoUrl ? '' : 'nologo'}">${d.logoUrl ? `<img id="art" src="${esc(d.logoUrl)}" alt="">` : ''}
+</style></head><body><main id="box" class="${d.logoUrl ? '' : 'nologo'}"><img id="art"${d.logoUrl ? ` src="${esc(d.logoUrl)}"` : ' hidden'} alt="">
 <div><h1>${esc(d.name)}</h1><p id="now" aria-live="polite"></p></div>
 <div class="row"><button id="play" aria-label="${t.play}"></button><input id="vol" type="range" min="0" max="1" step="0.02" aria-label="${t.volume}">${d.streams.length > 1 ? `<select id="q" aria-label="${t.quality}">${d.streams.map((s, i) => `<option value="${i}">${esc(s.label)}</option>`).join('')}</select>` : ''}</div>
 <div class="row" style="margin-top:4px"><a href="/api/v1/public/stations/${d.slug}.m3u">${t.open}</a></div></main>
@@ -37,7 +37,7 @@ let want=false,wait=1000,timer,msg='';
 const types={mp3:'audio/mpeg',aac:'audio/aac','he-aac':'audio/aac','he-aac-v2':'audio/aac',opus:'audio/ogg; codecs=opus',vorbis:'audio/ogg; codecs=vorbis',flac:'audio/ogg; codecs=flac'};
 let cur=Math.max(0,D.streams.findIndex(s=>!s.codec||audio.canPlayType(types[s.codec]||'')));if(q)q.value=cur;
 function show(){now.textContent=msg||(D.now?(D.now.artist?D.now.artist+' – ':'')+D.now.title:'');btn.innerHTML=icon(want);btn.setAttribute('aria-label',want?D.t.stop:D.t.play);
- const a=$('art');if(a){const u=D.now&&D.now.artworkUrl||D.logo;if(a.getAttribute('src')!==u)a.src=u}
+ const a=$('art'),u=D.now&&D.now.artworkUrl||D.logo;a.hidden=!u;$('box').className=u?'':'nologo';if(u&&a.getAttribute('src')!==u)a.src=u
  if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:D.now?D.now.title:D.name,artist:D.now&&D.now.artist||D.name,artwork:[{src:D.now&&D.now.artworkUrl||D.logo||''}].filter(x=>x.src)})}
 function start(){if(!D.streams.length)return;want=true;msg=D.t.connecting;show();const u=D.streams[cur].url;audio.src=u+(u.includes('?')?'&':'?')+'t='+Date.now();audio.play().catch(e=>{if(e.name==='NotAllowedError')stop()})}
 function stop(){want=false;clearTimeout(timer);msg='';audio.removeAttribute('src');audio.load();show()}

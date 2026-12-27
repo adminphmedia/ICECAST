@@ -17,7 +17,7 @@ import type { IcecastConfig } from '../icecast.ts'
 
 const SYS = { config: { perm: 'system:write' as const } }
 const touchAll = async () => { for (const n of await q('select id from nodes')) await touchNode(n.id) }
-const LIVE = ['stations', 'instances', 'nodes', 'routing', 'encoders', 'processing', 'media', 'metadata', 'inspector', 'statistics', 'players', 'users', 'customers', 'apikeys', 'domains', 'backups', 'logs', 'audit', 'docs']
+const LIVE = ['stations', 'instances', 'nodes', 'routing', 'encoders', 'processing', 'media', 'metadata', 'playout', 'inspector', 'statistics', 'players', 'users', 'customers', 'apikeys', 'domains', 'backups', 'logs', 'audit', 'docs']
 const LATER = ['monitoring', 'incidents', 'archive', 'autodj', 'audience', 'music', 'reports', 'automation', 'billing', 'ads', 'intelligence', 'dab', 'failover', 'digital-twin', 'observatory', 'quality', 'economics', 'encoders-monitoring']
 
 const tickets = new Map<string, { actor: Actor; until: number }>()

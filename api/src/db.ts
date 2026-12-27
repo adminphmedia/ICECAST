@@ -84,6 +84,17 @@ create table tracks (id bigserial primary key, station_id uuid not null referenc
 create index on tracks (station_id, time desc);
 create table backups (id uuid primary key default gen_random_uuid(), created_at timestamptz not null default now(), kind text not null, size_bytes bigint not null, file text not null);
 `,
+  // Playout programs: what is on air, pictures, the as-played log.
+  `
+create table playout_links (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, source_id uuid references sources on delete set null, kind text not null check (kind in ('radioair','generic')), name text not null,
+  token_hash text unique, code_hash text unique, code_expires_at timestamptz, app text, app_version text, state jsonb, schedule jsonb, schedule_at timestamptz, last_seen_at timestamptz, created_at timestamptz not null default now());
+create index on playout_links (station_id);
+create table playout_images (sha256 text primary key, content_type text not null, size_bytes bigint not null, created_at timestamptz not null default now(), last_used_at timestamptz not null default now());
+create table playout_files (station_id uuid not null references stations on delete cascade, name text not null, body text not null, updated_at timestamptz not null default now(), primary key (station_id, name));
+create table as_run (id bigserial primary key, station_id uuid not null references stations on delete cascade, uid text not null, kind text not null, artist text, title text, album text, isrc text, composer text, lyricist text, publisher text, label text, category text,
+  started_at timestamptz not null, duration_ms integer, played_ms integer, reason text, unique (station_id, uid));
+create index on as_run (station_id, started_at desc);
+`,
 ]
 
 export async function migrate(): Promise<void> {

@@ -717,5 +717,16 @@
   "how": "Tento modul připravujeme. Přenesená data už vidíš ve statistikách.",
   "steps": [],
   "docSlug": "pripravujeme"
+ },
+ "playout": {
+  "title": "Odbavovací program",
+  "what": "Napojení programu, který ve studiu pouští skladby.",
+  "how": "ORCA RadioAir se připojí jedním kódem a posílá skladby, obaly, pořady, program i log. Ostatní programy volají jednu webovou adresu.",
+  "steps": [
+   "Klikni na Připojit ORCA RadioAir a zkopíruj adresu s kódem.",
+   "Vlož ji v ORCA do části Vysílací server (Icecast).",
+   "Zkontroluj, že je napojení online a skladba souhlasí."
+  ],
+  "docSlug": "odbavovaci-programy"
  }
 }

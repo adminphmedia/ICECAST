@@ -5,6 +5,7 @@ import { type App, z, Id } from '../http.ts'
 import { q, one, type Row } from '../db.ts'
 import { newToken, sha256, derive } from '../crypto.ts'
 import { ApiError, notFound } from '../errors.ts'
+import { playoutLeads, publish } from '../playout.ts'
 import { addEvent, bus, instanceReport, live, setNowPlaying, type NodeReport } from '../live.ts'
 import { desiredState } from '../compile.ts'
 import { lookup, playerOf } from '../geo.ts'
@@ -101,6 +102,8 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       if (from === '?') return   // first choice after start, nothing was switched
       const o = await one('select data, position, (select min(position) from outputs x where x.station_id=o.station_id and x.enabled and x.profile_id is not null) first from outputs o where id=$1', [known(e.output)])
       bus.emit('source-switch', { stationId, outputId: e.output, fromSourceId: from || null, toSourceId: to || null, reason: str('reason'), at: time.toISOString() })
+      // The report with the new state follows in the same moment; then the program's own titles apply again.
+      if (stationId) setTimeout(() => void publish(stationId, true).catch(() => {}), 2500)
       // All outputs normally switch together: one line in the activity list is enough.
       if (o && (o.position === o.first || str('reason') === 'manual')) await addEvent({ ...base, type: 'source-switch', detail: { from: names.get(from) ?? '', to: names.get(to) ?? '', reason: str('reason'), output: o.data.name } })
       return
@@ -109,7 +112,7 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       const title = str('title'), artist = str('artist')
       if (!stationId || !title) return
       const outs = await q('select id, instance_id, mount_name from outputs where station_id=$1 and enabled order by position', [stationId])
-      if (outs[0]?.id !== e.output) return
+      if (outs[0]?.id !== e.output || await playoutLeads(stationId)) return
       await setNowPlaying(stationId, artist, title, null, time, outs.reduce((s, o) => s + (instanceReport(o.instance_id)?.mounts.find(m => m.mountName === o.mount_name)?.listeners ?? 0), 0))
       return
     }

@@ -5,11 +5,13 @@ import { seed } from './seed.ts'
 import { startJobs } from './jobs.ts'
 import { loadGeo } from './geo.ts'
 import { loadNowPlaying } from './live.ts'
+import { loadPlayout } from './playout.ts'
 
 await migrate()
 await seed()
 await loadGeo()
 await loadNowPlaying()
+await loadPlayout()
 const app = await buildApp()
 const stop = startJobs(app.log)
 await app.listen({ port: env.port, host: env.host })

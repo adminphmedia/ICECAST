@@ -32,7 +32,9 @@ export function stationReport(nodeId: string, id: string): StationReport | null 
   return nodeReport(nodeId)?.stations.find(s => s.id === id) ?? null
 }
 
-export type NowPlaying = { artist: string | null; title: string; artworkUrl: string | null; startedAt: string }
+export type NowPlaying = { artist: string | null; title: string; artworkUrl: string | null; startedAt: string } & TrackDetail
+/** Known only when a playout program sends it. */
+export type TrackDetail = { album?: string | null; year?: number | null; isrc?: string | null; kind?: string | null; durationMs?: number | null }
 export const nowPlaying = new Map<string, NowPlaying>()
 
 export async function loadNowPlaying(): Promise<void> {
@@ -40,13 +42,18 @@ export async function loadNowPlaying(): Promise<void> {
     nowPlaying.set(t.station_id, { artist: t.artist, title: t.title, artworkUrl: t.artwork_url, startedAt: t.time.toISOString() })
 }
 
-export async function setNowPlaying(stationId: string, artist: string | null, title: string, artworkUrl: string | null, at = new Date(), listeners: number | null = null): Promise<void> {
+export async function setNowPlaying(stationId: string, artist: string | null, title: string, artworkUrl: string | null, at = new Date(), listeners: number | null = null, detail: TrackDetail = {}): Promise<void> {
   const prev = nowPlaying.get(stationId)
   if (prev && prev.title === title && (prev.artist ?? '') === (artist ?? '') && at.getTime() - Date.parse(prev.startedAt) < 1200e3) {
-    if (artworkUrl) prev.artworkUrl = artworkUrl
+    // The picture and details often arrive a moment after the title.
+    const next = { ...prev, ...detail, artworkUrl: artworkUrl ?? prev.artworkUrl }
+    if (JSON.stringify(next) === JSON.stringify(prev)) return
+    nowPlaying.set(stationId, next)
+    if (next.artworkUrl !== prev.artworkUrl) await q('update tracks set artwork_url=$2 where id=(select id from tracks where station_id=$1 order by time desc limit 1) and title=$3', [stationId, next.artworkUrl, title])
+    bus.emit('track', { stationId, ...next })
     return
   }
-  const now: NowPlaying = { artist: artist || null, title, artworkUrl, startedAt: at.toISOString() }
+  const now: NowPlaying = { artist: artist || null, title, artworkUrl, startedAt: at.toISOString(), ...detail }
   nowPlaying.set(stationId, now)
   await q('insert into tracks(station_id,time,artist,title,artwork_url,listeners) values ($1,$2,$3,$4,$5,$6)', [stationId, at, now.artist, title, artworkUrl, listeners])
   bus.emit('track', { stationId, ...now })

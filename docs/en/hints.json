@@ -717,5 +717,16 @@
   "how": "This module is coming soon. You already see transferred data in the statistics.",
   "steps": [],
   "docSlug": "pripravujeme"
+ },
+ "playout": {
+  "title": "Playout program",
+  "what": "The link with the program that plays songs in the studio.",
+  "how": "ORCA RadioAir connects with one code and sends tracks, covers, shows, the schedule and the log. Other programs call one web address.",
+  "steps": [
+   "Click Connect ORCA RadioAir and copy the address with the code.",
+   "Paste it in ORCA under Broadcast server (Icecast).",
+   "Check that the link is online and the track matches."
+  ],
+  "docSlug": "odbavovaci-programy"
  }
 }
