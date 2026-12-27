@@ -2,6 +2,9 @@ import type { FastifyBaseLogger } from 'fastify'
 import { q, one } from './db.ts'
 import { settings } from './auth.ts'
 import { addEvent, live, nodeOnline } from './live.ts'
+import { checkProblems } from './incidents.ts'
+import { sendHeartbeat, sendQueued } from './notify.ts'
+import { upkeep } from './routes/archive.ts'
 import { touchNode } from './compile.ts'
 import { cleanPlayout } from './playout.ts'
 import { createBackup, deleteBackup } from './backup.ts'
@@ -15,7 +18,7 @@ async function minute(): Promise<void> {
     await touchNode(s.node_id)
   }
   for (const s of await q("select distinct node_id from stations where active and expires_at between now()-interval '70 seconds' and now()")) await touchNode(s.node_id)
-  await q("update commands set status='failed', error='No answer from the server', finished_at=now() where status in ('queued','running') and created_at < now()-interval '2 minutes'")
+  await q("update commands set status='failed', error='No answer from the server', finished_at=now() where status in ('queued','running') and created_at < now()-case when kind like 'archive.%' then interval '1 hour' else interval '2 minutes' end")
   for (const n of await q('select id, name from nodes where last_seen_at is not null')) {
     if (nodeOnline(n.id)) offline.delete(n.id)
     else if (live.has(n.id) && !offline.has(n.id)) { offline.add(n.id); await addEvent({ type: 'node-offline', nodeId: n.id, detail: { node: n.name } }) }
@@ -32,6 +35,12 @@ async function hourly(): Promise<void> {
   const s = await settings(), days = (n: number) => `${n} days`
   await q('delete from samples where bucket < now()-$1::interval', [days(s.statsRetentionDays)])
   await q('delete from node_samples where bucket < now()-$1::interval', [days(Math.min(s.statsRetentionDays, 180))])
+  await q('delete from levels where bucket < now()-$1::interval', [days(s.statsRetentionDays)])
+  // Every second is kept for a week, then only the minute.
+  await q("update levels set lufs=null, peak=null where lufs is not null and bucket < now()-interval '7 days'")
+  await q("delete from incidents where state='resolved' and ended_at < now()-interval '3 years'")
+  await q("delete from problems where ended_at < now()-interval '3 years'")
+  await q("delete from notifications where created_at < now()-interval '1 year'")
   await q('delete from tracks where time < now()-$1::interval', [days(s.statsRetentionDays)])
   await cleanPlayout(s.statsRetentionDays)
   await q('delete from events where time < now()-$1::interval', [days(s.statsRetentionDays)])
@@ -47,6 +56,6 @@ async function hourly(): Promise<void> {
 
 export function startJobs(log: FastifyBaseLogger): () => void {
   const run = (f: () => Promise<void>, ms: number) => { let busy = false; return setInterval(async () => { if (busy) return; busy = true; try { await f() } catch (err) { log.error({ err }, 'job') } finally { busy = false } }, ms) }
-  const timers = [run(minute, 20_000), run(hourly, 3600_000)]
+  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000)]
   return () => timers.forEach(clearInterval)
 }

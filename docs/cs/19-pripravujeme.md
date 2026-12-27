@@ -8,7 +8,6 @@ Tyto části menu mají značku *Připravujeme* a zatím nefungují.
 
 | Etapa | Moduly |
 |---|---|
-| 2 | Monitoring Center, incidenty, upozornění, archiv vysílání |
 | 3 | AutoDJ, program, zpětný poslech, podrobná poslechovost a hudba, reporty |
 | 4 | Reklama, fakturace, náklady a výnosy, řízený failover mezi servery |
 | 5 | Automatizace, inteligence, Digital Twin, Radio Observatory |

@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     network_mode: host
     environment: { ORCA_API_URL: "${ORCA_API_URL:?}", ORCA_ENROLL_CODE: "${ORCA_ENROLL_CODE:-}", TZ: "${TZ:-Europe/Prague}" }
-    volumes: [node:/data]
+    volumes: [node:/data, "${ORCA_ARCHIVE_DIR:-./archive}:/archive:rw,rslave"]
     ulimits: { nofile: 65536 }
     stop_grace_period: 15s
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }

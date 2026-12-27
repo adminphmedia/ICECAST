@@ -17,10 +17,12 @@ import agent from './routes/agent.ts'
 import docs, { loadDocs } from './routes/docs.ts'
 import playout from './routes/playout.ts'
 import publicRoutes from './routes/public.ts'
+import monitoring from './routes/monitoring.ts'
+import archive, { shares } from './routes/archive.ts'
 
 export async function buildApp(): Promise<App> {
   const app = Fastify({
-    logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization'], serializers: { req: r => ({ method: r.method, url: r.url.replace(/(ticket|token)=[^&]+/g, '$1=…'), ip: r.ip }) } },
+    logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization'], serializers: { req: r => ({ method: r.method, url: r.url.replace(/(ticket|token|sig)=[^&]+/g, '$1=…').replace(/\/(share|listen)\/[^/?]+/, '/$1/…'), ip: r.ip }) } },
     disableRequestLogging: true, trustProxy: env.trustProxy ? ['127.0.0.1', '::1', '172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8'] : false, bodyLimit: 1 << 20, routerOptions: { maxParamLength: 500 },
   }).withTypeProvider<ZodTypeProvider>() as App
   app.setValidatorCompiler(validatorCompiler)
@@ -50,11 +52,12 @@ export async function buildApp(): Promise<App> {
     return rep.code(500).send({ error: { code: 'internal_error', message: 'Internal error' } })
   })
 
-  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout]) await api.register(r) }, { prefix: '/api/v1' })
+  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive]) await api.register(r) }, { prefix: '/api/v1' })
   await app.register(publicRoutes)
+  await app.register(shares)
   app.get('/api/v1/openapi.json', { config: { perm: 'any' }, schema: { hide: true } }, async () => app.swagger())
   // Modules of later versions: the interface shows "coming soon".
-  for (const p of ['monitoring', 'incidents', 'audience', 'reports', 'plans', 'invoices', 'campaigns', 'tickets', 'costs', 'balancer', 'intelligence', 'signal-dna', 'digital-twin', 'observatory', 'notification-channels', 'notification-rules', 'maintenance-windows', 'encoders'])
+  for (const p of ['audience', 'reports', 'plans', 'invoices', 'campaigns', 'tickets', 'costs', 'balancer', 'intelligence', 'signal-dna', 'digital-twin', 'observatory'])
     app.all(`/api/v1/${p}`, { config: { perm: 'any' }, schema: { hide: true } }, () => { throw new ApiError(501, 'not_available', 'This module comes in a later version') })
   await app.ready()
   return app

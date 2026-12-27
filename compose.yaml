@@ -24,7 +24,9 @@ services:
       SMTP_URL: ${SMTP_URL}
       MAIL_FROM: ${MAIL_FROM}
       TRUST_PROXY: "1"
-    volumes: [api:/data]
+      ORCA_NODE_HOST: host.docker.internal
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [api:/data, ./state:/state:ro]
     # Only for this machine; the outside world goes through the web server.
     ports: ["127.0.0.1:8080:8080"]
     logging: *log
@@ -34,7 +36,8 @@ services:
     restart: unless-stopped
     network_mode: host
     environment: { ORCA_API_URL: "http://127.0.0.1:8080", ORCA_NODE_TOKEN: "${ORCA_NODE_TOKEN}", TZ: "${TZ:-Europe/Prague}" }
-    volumes: [node:/data]
+    # The second folder is for recordings on a NAS. rslave: a disk connected later is seen without a restart.
+    volumes: [node:/data, "${ORCA_ARCHIVE_DIR:-./archive}:/archive:rw,rslave"]
     ulimits: { nofile: 65536 }
     stop_grace_period: 15s
     logging: *log

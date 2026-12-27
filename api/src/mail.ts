@@ -1,8 +1,18 @@
 import nodemailer from 'nodemailer'
+import { one } from './db.ts'
+import { decrypt } from './crypto.ts'
 import { env } from './env.ts'
 
-const transport = env.smtpUrl ? nodemailer.createTransport(env.smtpUrl) : null
-export async function sendMail(to: string, subject: string, text: string): Promise<void> {
-  if (!transport) throw new Error('SMTP_URL is not set, the message was not sent')
-  await transport.sendMail({ from: env.mailFrom, to, subject, text })
+export type Smtp = { host: string; port: number; security: 'tls' | 'starttls' | 'none'; username: string | null; password: string | null; from: string }
+/** Set in the administration; SMTP_URL from the installation is used when nothing is set there. */
+export async function smtpSettings(): Promise<Smtp | null> {
+  const v = (await one("select value from settings where key='smtp'"))?.value
+  return v?.host ? { ...v, password: v.password ? decrypt(v.password) : null } : null
+}
+export async function sendMail(to: string, subject: string, text: string, test?: Smtp): Promise<void> {
+  const s = test ?? await smtpSettings()
+  if (!s && !env.smtpUrl) throw new Error('Outgoing mail is not set up')
+  const limits = { connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000 }
+  const t = s ? nodemailer.createTransport({ host: s.host, port: s.port, secure: s.security === 'tls', requireTLS: s.security === 'starttls', ignoreTLS: s.security === 'none', ...(s.username ? { auth: { user: s.username, pass: s.password ?? '' } } : {}), ...limits }) : nodemailer.createTransport({ url: env.smtpUrl, ...limits })
+  try { await t.sendMail({ from: s?.from ?? env.mailFrom, to, subject, text }) } finally { t.close() }
 }

@@ -1,0 +1,464 @@
+# API kontrakt – ORCA STREAM API (v1, návrh 2.0)
+
+Backend pro administraci. UI (Lovable) mluví **jen** s tímto API, nikdy přímo s Icecastem. Icecast **2.5.0**, volitelně Icecast KH.
+
+Označení **[E1]–[E5]** je etapa. Sekce 1–11 a 13 jsou E1 a staví se teď. Sekce 14–17 jsou návrh pro obrazovky dalších etap, pole se ještě mohou změnit. V E1 vracejí 501 `not_available`, UI ukáže stav „připravujeme“. Které moduly jsou živé, říká `GET /system/features` → `{features: Record<string, boolean>}` (klíč = modul, např. `monitoring`, `archive`).
+
+## 1. Základy
+
+| Věc | Hodnota |
+|---|---|
+| Base path | `{API_URL}/api/v1`, `API_URL` je v UI konfigurovatelná (env `VITE_API_URL`). Musí být HTTPS, jinak prohlížeč volání z https stránky zablokuje. |
+| Přihlášení | `Authorization: Bearer <token>`, žádné cookies. Token je neprůhledný řetězec, platí 12 h od posledního použití. 401 = odhlásit a na login. |
+| CORS | Server povolí originy z env `CORS_ORIGINS` (doména Lovable aplikace). |
+| Formát | JSON, UTF-8, klíče camelCase. Časy ISO 8601 v UTC, velikosti v bajtech, trvání v sekundách. |
+| Jazyk | API vrací kódy chyb, texty překládá UI. Dokumentace má `?lang=cs\|en`. |
+| Tajné hodnoty | Uložené heslo se vrací jako `"********"`. Poslání `"********"` zpět = beze změny. `null` = smazat. |
+| Stránkování | `?page=1&pageSize=50` (max 200) → `{ items, page, pageSize, total }` |
+| Období | `?from=ISO&to=ISO` (výchozí posledních 24 h); časové řady navíc `&step=auto\|minute\|hour\|day` |
+
+### Chyby
+```ts
+type ApiError = { error: { code: string; message: string; fields?: { path: string; code: string; message: string }[] } }
+```
+| HTTP | code |
+|---|---|
+| 400 | `validation_failed` (s `fields`, `path` např. `mounts.0.maxListeners`), `bad_request` |
+| 401 | `unauthenticated`, `invalid_credentials` |
+| 403 | `forbidden`, `password_change_required` |
+| 404 | `not_found` |
+| 409 | `conflict` (duplicitní název), `draft_changed`, `source_offline` |
+| 429 | `rate_limited` (hlavička `Retry-After`) |
+| 501 | `not_available` (modul ještě není nasazený) |
+| 502 | `node_offline`, `icecast_unavailable`, `icecast_error` |
+
+### Role a oprávnění
+| role | rozsah | práva |
+|---|---|---|
+| `admin` | vše | všechno; zatím jediný mění nastavení |
+| `operator` | vše | čtení všeho, přepínání zdrojů, incidenty |
+| `customer` | stanice svého zákazníka | čtení, reporty, uživatelé vlastních stanic |
+| `station` | přiřazené stanice | čtení dat a statistik |
+
+UI se řídí polem `Me.permissions` (ne názvem role): `system:read|write, instances:read|write|control, stations:read|write, routing:read|write|switch, media:read|write, metadata:write, stats:read, monitoring:read, incidents:read|write, archive:read|export|write, users:read|write, customers:read|write, billing:read|write, ads:read|write, audit:read, apikeys:write`.
+Značka (S) = dostupné i rolím `customer` a `station`, vždy jen pro jejich stanice. IP posluchačů vidí zkrácené (`203.0.113.x`). Cizí objekt vrací 404.
+
+## 2. Přihlášení a účet (oba)
+```
+POST /auth/login            {username,password,totp?} → {token, expiresAt, user: Me}   | 401 `totp_required`
+POST /auth/totp/setup       → {secret, otpauthUrl} · POST /auth/totp/enable {code} → {recoveryCodes[]} · POST /auth/totp/disable {password}
+POST /auth/logout           → 204
+POST /auth/forgot-password  {email} → 204 vždy · POST /auth/reset-password {token,newPassword} → 204
+GET  /setup → {needed} · POST /setup {token, username, password, hostname} → {token, user}     první spuštění, token vypíše instalace
+GET  /auth/me               → Me
+PUT  /auth/me               {language?, theme?} → Me
+POST /auth/change-password  {currentPassword,newPassword} → 204   (min. 10 znaků)
+```
+```ts
+type Me = { id: string; username: string; role: 'admin'|'operator'|'customer'|'station'; permissions: string[]; totpEnabled: boolean;
+  customerId: string|null; stations: { id: string; name: string }[];   // prázdné u admin a operator = všechny
+  language: 'cs'|'en'; theme: 'light'|'dark'|'system'; mustChangePassword: boolean }
+```
+
+## 3. Živá data
+```
+POST /stream/ticket  (S) → {ticket}            jednorázový, platí 30 s
+GET  /stream?ticket=… (S)                      SSE (text/event-stream)
+```
+Prohlížečový `EventSource` neumí hlavičku Authorization, proto ticket. Po odpojení vzít nový ticket.
+
+| event | data | interval |
+|---|---|---|
+| `server` | `ServerStatus` (jen admin) | 5 s |
+| `mounts` | `LiveMount[]` (station: jen svoje) | 5 s |
+| `track` | `{mountName, title, artist, startedAt}` | při změně |
+| `activity` | `ActivityEvent` | při události |
+| `source-switch` | `{stationId, outputId, fromSourceId, toSourceId, reason, at}` | při přepnutí |
+| `nodes` | `NodeStatus[]` (jen admin, operator) | 10 s |
+| `levels` | `{stationId, l, r, lufs}` v dB; jen s `?levels=<stationId>` | 5× za s [E2] |
+| `incident` | `Incident` | při změně [E2] |
+| `config` | `{instanceId, draftRevision, activeRevision, hasPendingChanges}` (jen admin) | při změně |
+
+## 4. Dashboard, uzly a instance (admin, operator čte)
+Uzel (`node`) je server s agentem. Instance je jeden běžící Icecast na uzlu.
+```
+GET  /dashboard            → {listeners, listenersPeakToday, stationsOnline, stationsTotal, stationsOnBackup, bandwidthOutBps, nodesOnline, nodesTotal,
+                              openIncidents, warnings, topStations:{stationId,name,listeners}[]}
+GET  /dashboard/history?from&to&step&by=total|station|instance → {series:{key,label,points:{time,listeners,sources,bandwidthOutBps}[]}[]}
+GET  /activity?page&stationId&type → stránka ActivityEvent
+GET  /nodes                → NodeStatus[]
+POST /nodes                {name, location} → {node, enrollCommand}    jednorázový příkaz pro instalaci agenta, platí 1 h
+PUT|DELETE /nodes/{id}     {name, location, publicHost, maxBandwidthBps, maintenance}
+GET  /nodes/{id}/history?from&to&step → {points:{time,cpuPercent,memoryPercent,netOutBps,netInBps,diskPercent}[]}
+GET  /nodes/{id}/services  → {name, kind:'icecast'|'engine'|'agent', status:'running'|'stopped'|'failed'|'starting', since, restarts, cpuPercent, memoryBytes, openFiles, connections}[]
+POST /nodes/{id}/services/{name}/{start|stop|restart}  {confirm:true} → 202 {commandId}
+GET  /commands/{id}        → {id, status:'queued'|'running'|'done'|'failed', error, createdAt, finishedAt}
+GET  /instances            → {id,nodeId,name,engine:'icecast'|'icecast-kh',role:'origin'|'edge',status:ServerStatus}[]
+POST /instances            {nodeId,name,engine,role} · GET|PUT|DELETE /instances/{id}
+GET  /instances/{id}/status → ServerStatus
+POST /instances/{id}/reload → 202 {commandId}      stream běží dál
+POST /instances/{id}/restart {confirm:true} → 202 {commandId}   odpojí posluchače i zdroje
+```
+```ts
+type NodeStatus = { id: string; name: string; location: string; publicHost: string|null; online: boolean; lastSeenAt: string|null; agentVersion: string|null; maintenance: boolean;
+  maxBandwidthBps: number|null; netOutBps: number; netInBps: number; netErrors: number; cpuPercent: number; loadAverage: number; memoryUsedBytes: number; memoryTotalBytes: number;
+  diskUsedBytes: number; diskTotalBytes: number; openFiles: number; connections: number; desiredRevision: number; appliedRevision: number; applyError: string|null }
+type ServerStatus = { online: boolean; version: string|null; startedAt: string|null; host: string; location: string; admin: string;
+  listeners: number; listenersPeakToday: number; clients: number; clientsLimit: number; sources: number; sourcesLimit: number;
+  listenerConnections: number; sourceConnections: number; bandwidthOutBps: number; bandwidthInBps: number;
+  restartRequired: boolean; warnings: { code: string; params?: Record<string,string> }[] }
+type ActivityEvent = { id: string; time: string; stationId: string|null; instanceId: string|null; type: 'source-switch'|'service-restart'|'node-online'|'node-offline'| 'source-connect'|'source-disconnect'|'metadata'|'listener-peak'|
+  'config-applied'|'server-start'|'server-stop'|'dumpfile-opened'|'dumpfile-closed'|'dumpfile-error'|'login-failed'; mountName: string|null; detail: Record<string,string> }
+```
+Varovné kódy: `default_password`, `hostname_localhost`, `clients_near_limit`, `sources_near_limit`, `disk_low`, `tls_certificate_expiring`, `tls_certificate_missing`, `restart_required`, `yp_admin_email_invalid`.
+
+## 5. Živé ovládání mountů (admin)
+Vše pod `/instances/{instanceId}`.
+`{mount}` je název mountu zakódovaný `encodeURIComponent`, např. `%2Flive.mp3`.
+```
+GET    /instances/{id}/mounts                            → LiveMount[]
+GET    /instances/{id}/mounts/{mount}                    → LiveMount
+GET    /instances/{id}/mounts/{mount}/listeners          → LiveListener[]
+DELETE /instances/{id}/mounts/{mount}/listeners/{id}     → 204   odpojit posluchače
+POST   /instances/{id}/mounts/{mount}/move-listeners     {destination, listenerId?} → 204
+POST   /instances/{id}/mounts/{mount}/metadata           {title, artist?, url?} → 204   (MP3/AAC; Ogg dle zdroje)
+POST   /instances/{id}/mounts/{mount}/fallback           {fallbackMount} → 204   dočasně, do odpojení zdroje
+DELETE /instances/{id}/mounts/{mount}/source             → 204   odpojit zdroj
+DELETE /instances/{id}/mounts/{mount}/dump               → 204   ukončit nahrávání do souboru
+```
+```ts
+type LiveMount = { mountName: string; online: boolean; stationId: string|null; name: string|null; description: string|null; genre: string|null; url: string|null;
+  contentType: string|null; subtype: string|null; bitrateKbps: number|null; sampleRate: number|null; channels: number|null; public: boolean;
+  listeners: number; listenerPeak: number; maxListeners: number|null; slowListeners: number; title: string|null; artist: string|null;
+  startedAt: string|null; sourceIp: string|null; sourceAgent: string|null; bytesIn: number; bytesOut: number; listenUrl: string;
+  isRelay: boolean; instanceId: string; hasAuth: boolean; fallbackMount: string|null }
+type LiveListener = { id: string; ip: string; country: string|null; userAgent: string|null; player: string; username: string|null; role: string|null;
+  referer: string|null; connectedSeconds: number; tls: boolean; protocol: string; latitude: number|null; longitude: number|null }
+```
+
+## 6. Konfigurace Icecastu (admin)
+Vše pod `/instances/{instanceId}/config`. Mounty stanic (sekce 9) se do konfigurace doplňují samy a jsou v `config.mounts` s `managed: true` (v editoru jen pro čtení, s odkazem na stanici). Ručně lze přidat libovolné další mounty.
+Úpravy se ukládají do **konceptu**. Do Icecastu se dostanou až akcí *Použít*. Každá změna konceptu zvýší `draftRevision`.
+
+```
+GET  /instances/{id}/config                    → {draft: IcecastConfig, draftRevision, activeRevision, hasPendingChanges}
+GET  /instances/{id}/config/{section}          → sekce z konceptu
+PUT  /instances/{id}/config/{section}          celá sekce → uložená sekce + hlavička X-Draft-Revision
+POST /instances/{id}/config/validate           → {valid, errors: Issue[], warnings: Issue[]}
+GET  /instances/{id}/config/diff               → {xmlActive, xmlDraft, unified, changes:{path,before,after}[], requiresRestart: boolean, restartReasons: string[]}
+POST /instances/{id}/config/apply              {draftRevision, note?, allowRestart?: boolean} → {revision, reloaded, restarted}
+POST /instances/{id}/config/discard            → 204   zahodí koncept
+GET  /instances/{id}/config/xml?which=draft|active → text/xml (hesla skrytá; ?secrets=1 s hesly pro zálohu, zapíše se do auditu)
+PUT  /instances/{id}/config/xml                tělo text/xml → načte XML do konceptu (import / pokročilý editor)
+GET  /instances/{id}/config/revisions?page     → stránka {revision, createdAt, createdBy, note, active}
+GET  /instances/{id}/config/revisions/{n}/xml  → text/xml
+POST /instances/{id}/config/revisions/{n}/restore → nahraje verzi do konceptu
+```
+`apply` vrací 409 `draft_changed`, pokud koncept mezitím upravil někdo jiný. Pokud změna vyžaduje restart a `allowRestart` není true, uloží se a znovu načte, zbytek počká (`restartRequired`). `Issue = {path, code, message}`.
+
+`{section}` = `general | limits | authentication | listenSockets | httpHeaders | mounts | relays | master | directories | paths | logging | security | events`
+
+```ts
+type IcecastConfig = {
+  general: { hostname: string; location: string; admin: string; serverId: string|null; fileserve: boolean };
+  limits: { clients: number; sources: number; queueSize: number; burstSize: number; bodySize: number;       // výchozí 256, 16, 512000, 65536, 4096
+            clientTimeout: number; headerTimeout: number; sourceTimeout: number; bodyTimeout: number;       // 2–600 s; výchozí 30, 15, 10, 25
+            serverIdleTimeout: number };                                                                   // 15–3600 s, výchozí 300
+  authentication: { sourcePassword: Secret; relayUser: string; relayPassword: Secret; adminUser: string; adminPassword: Secret;
+                    shoutcastUser: string; roles: AuthRole[] };
+  listenSockets: ListenSocket[];
+  httpHeaders: HttpHeader[];
+  mounts: Mount[];
+  relays: Relay[];
+  master: { enabled: boolean; server: string|null; port: number; updateInterval: number; username: string; password: Secret; relaysOnDemand: boolean };
+  directories: { url: string; timeout: number; touchInterval: number; listenSocketId: string|null }[];      // YP
+  paths: { allowIp: string[]; denyIp: string[]; mimeTypes: string|null; geoipEnabled: boolean; resources: Resource[] };
+  logging: { accessLog: boolean; errorLog: boolean; playlistLog: boolean; logLevel: 'debug'|'information'|'warning'|'error';
+             logSize: number /* kB */; logArchive: boolean; memoryBacklog: { error: number; access: number; playlist: number } /* 8–1024 řádků */ };
+  security: { tlsCertificateId: string|null; tlsAllowedCiphers: string|null; prngSeeds: { type: 'profile'|'device'|'read-once'|'read-write'|'static'; value: Secret; size: number|null }[] };
+  events: EventBinding[];
+}
+type Secret = string|null
+type HttpHeader = { type: 'static'|'cors'; name: string; value: string|null; status: number|null }
+type ListenSocket = { id: string; type: 'normal'|'virtual'; port: number; bindAddress: string|null; tls: 'disabled'|'auto'|'auto_no_plain'|'rfc2817'|'rfc2818';
+  shoutcastMount: string|null; shoutcastCompat: boolean; trustedProxies: string[]; clientAddress: string|null; onBehalfOf: string|null;
+  soSndbuf: number|null /* 1024–65536 */; listenBacklog: number|null /* 1–128 */; roles: AuthRole[]; httpHeaders: HttpHeader[] }
+type Mount = { type: 'normal'|'default'; managed: boolean; mountName: string|null /* null jen u default */; stationId: string|null;
+  username: string|null; password: Secret; clusterPassword: Secret /* zastaralé, jen pro úplnost */;
+  maxListeners: number|null; maxListenerDuration: number|null;
+  streamName: string|null; streamDescription: string|null; streamUrl: string|null; genre: string|null; bitrate: string|null; contentType: string|null; subtype: string|null;
+  public: 'source'|'yes'|'no'; hidden: boolean; allowDirectAccess: boolean;
+  intro: string|null; fallbackMount: string|null; fallbackOverride: 'none'|'all'|'own'; fallbackWhenFull: boolean;
+  dumpFile: string|null /* např. zaznam-%F.mp3 */; dumpFileInterpolation: 'default'|'none'|'strftime'|'uuid'; dumpFileSizeLimit: number|null; dumpFileTimeLimit: number|null;
+  burstSize: number|null; queueSize: number|null; sourceTimeout: number|null; icyMetadataInterval: number|null; charset: string|null; maxHistory: number|null;
+  onConnect: string|null; onDisconnect: string|null;
+  roles: AuthRole[]; httpHeaders: HttpHeader[]; events: EventBinding[] }
+type AuthRole = { name: string|null; type: 'anonymous'|'static'|'legacy-password'|'htpasswd'|'url'|'enforce-auth';
+  matchMethods: string[]; noMatchMethods: string[]; matchWeb: boolean|null; noMatchWeb: boolean|null; matchAdmin: string[]; noMatchAdmin: string[]; matchOrigin: string[]; noMatchOrigin: string[];
+  allowMethods: string[]; denyMethods: string[];               // get, post, head, options, put, source, stats, delete, *
+  allowAdmin: string[]; denyAdmin: string[];                                          // názvy admin příkazů nebo *
+  allowWeb: boolean|null; allowAll: boolean|null; denyAll: boolean|null;
+  connectionsPerUser: number|null; connectionDuration: number|null; mayAlter: string[]; mayNotAlter: string[]; // noop, rewrite, redirect, redirect_see_other, redirect_temporary, redirect_permanent, send_error
+  onFailedAction: string|null; onFailedArgument: string|null; onDenyAction: string|null; onDenyArgument: string|null;   // hodnoty jako mayAlter
+  managementUrl: string|null; httpHeaders: HttpHeader[]; options: RoleOptions }
+type RoleOptions = {
+  username?: string; password?: Secret;                                               // static, legacy-password, url
+  userListId?: string;                                                                // htpasswd → sekce 7
+  clientAdd?: string; clientRemove?: string; actionAdd?: string; actionRemove?: string; headers?: string[]; headerPrefix?: string;   // url
+  headerAuth?: string; headerTimelimit?: string; headerMessage?: string; headerAlterAction?: string; headerAlterArgument?: string }  // url
+type Relay = { localMount: string; onDemand: boolean; upstreams: Upstream[] }
+type Upstream = { type: 'normal'|'default'; uri: string|null; server: string|null; port: number|null; mount: string|null; username: string|null; password: Secret;
+  bindAddress: string|null; relayShoutcastMetadata: boolean }
+type Resource = { source: string; destination: string|null; prefixMatch: boolean; listenSocketId: string|null; port: number|null; bindAddress: string|null; vhost: string|null;
+  omode: 'default'|'normal'|'legacy'|'strict' }                                        // alias / přesměrování cesty
+type EventBinding = { trigger: string; type: 'url'|'exec'|'log'|'terminate';
+  url?: string; username?: string; password?: Secret; action?: string; legacy?: boolean; // url
+  executable?: string; defaultArguments?: 'default'|'no_defaults'|'uri'|'uri_and_trigger'|'legacy'; arguments?: string[]; // exec
+  prefix?: string; level?: 'debug'|'information'|'warning'|'error' }                    // log
+```
+Triggery událostí: `icecast-start`, `icecast-stop`, `icecast-active`, `icecast-idle`, `source-connect`, `source-disconnect`, `source-listener-attach`, `source-listeners-changed`, `source-listeners-is-zero`, `source-flags-changed`, `format-metadata-changed`, `dumpfile-opened`, `dumpfile-closed`, `dumpfile-error`.
+
+Omezení validace: 1–65535 porty; `mountName` začíná `/`, je jedinečný, nesmí být `/admin…`; `burstSize` < `queueSize`; nejvýš jeden mount typu `default`; `fallbackMount` nesmí tvořit smyčku.
+
+Icecast 2.5 umí za běhu načíst i porty, certifikáty a limity, takže *Použít* běžně znamená reload bez výpadku. Část nastavení mountu se projeví až při dalším připojení zdroje. `requiresRestart` je rezerva: UI ho musí umět zobrazit, ale bude většinou `false`.
+
+### Jen ke čtení, spravuje server
+`GET /instances/{id}/config/system → {baseDir, logDir, webRoot, adminRoot, pidFile, chroot, user, group}`. Tyto cesty a uživatele určuje kontejner, změna přes UI by server odstavila.
+
+## 7. Soubory, certifikáty, seznamy posluchačů (admin)
+```
+GET    /files?kind=intro|fallback|recording → {id,name,kind,sizeBytes,contentType,createdAt,path}[]   path = hodnota pro intro / fallbackMount
+POST   /files              multipart: file, kind=intro|fallback → soubor (max 100 MB)
+GET    /files/{id}/download · DELETE /files/{id}
+GET    /certificates       → {id,name,subject,issuer,notAfter,domains[]}[]
+POST   /certificates       {name, certificatePem, privateKeyPem} · DELETE /certificates/{id}
+GET    /user-lists         → {id,name,userCount,usedByMounts[]}[]          (htpasswd)
+POST   /user-lists         {name} · DELETE /user-lists/{id}
+GET    /user-lists/{id}/users → {username}[]
+POST   /user-lists/{id}/users {username,password} · DELETE /user-lists/{id}/users/{username}
+```
+
+## 8. Statistiky (S)
+Oddělení dat platí i tady: cizí stanice vrací 404. Volitelně `&mount=` pro jediný mount.
+```
+GET /stations/{id}/overview?from&to   → {live: LiveMount[], listenersNow, peak, peakAt, averageListeners, listeningHours, sessions, uniqueListeners, averageSessionSeconds, bytesOut, uptimePercent}
+GET /stations/{id}/timeseries?from&to&step → {points:{time,avgListeners,maxListeners,bytesOut}[]}
+GET /stations/{id}/listeners          → LiveListener[]
+GET /stations/{id}/sessions?from&to&page → stránka {id,mountName,startedAt,endedAt,durationSeconds,ip,country,player,bytesOut,username}
+GET /stations/{id}/breakdown?by=country|player|mount|codec|bitrate|instance|referer|hour|weekday|weekday-hour&from&to → {items:{key,sessions,listeningHours,share}[]}   weekday-hour: key "1-08" = pondělí 8 h
+GET /stations/{id}/tracks?from&to&page → stránka {time,mountName,artist,title,listeners}
+GET /stations/{id}/top-tracks?from&to  → {artist,title,plays,avgListeners}[]
+GET /stations/{id}/outages?from&to     → {mountName,startedAt,endedAt,durationSeconds}[]
+GET /stations/{id}/connection         → {mountName,host,port,tls,username,contentType,listenUrl,protocol}[]   údaje pro BUTT a další enkodéry, bez hesla
+GET /stations/{id}/export?dataset=timeseries|sessions|tracks|breakdown&by=&from&to&lang=cs|en → text/csv (UTF-8 s BOM, středník)
+```
+Export se stahuje přes `fetch` s hlavičkou Authorization a `Blob`, ne přímým odkazem. Session = jedno ukončené připojení (z access logu); unikátní posluchač = kombinace IP a přehrávače.
+
+## 9. Stanice, zdroje, směrování, kódování [E1]
+Čtení (S), změny admin, přepínání zdrojů admin a operator. Změny se nasazují automaticky do 10 s; `StationDetail.deployment` ukazuje stav.
+```
+GET|POST /stations · GET|PUT|DELETE /stations/{id}
+POST /stations/{id}/clone {name, slug} · POST /stations/{id}/redeploy
+GET  /stations/export?ids= → JSON (bez hesel) · POST /stations/import?dryRun=1 → {create[], update[], errors[]}
+GET  /stations/{id}/sources · POST · PUT|DELETE …/{sourceId}
+POST /sources/test {url} nebo {sourceId} → {jobId}; GET /jobs/{id} → {status, result: StreamAnalysis|null, error}
+GET  /stations/{id}/sources/{sourceId}/history → {connectedAt, disconnectedAt, ip, userAgent, reason}[]
+POST /stations/{id}/sources/{sourceId}/regenerate-password → {password}      zobrazí se jen jednou
+GET  /stations/{id}/outputs · POST · PUT|DELETE …/{outputId}
+GET|PUT /stations/{id}/routing → RoutingMatrix
+POST /stations/{id}/switch {outputId|null, sourceId|null, untilAt?: string}   sourceId null = zpět na automatiku
+GET|PUT /stations/{id}/processing → Processing
+GET|POST /encoder-profiles · PUT|DELETE /encoder-profiles/{id}
+GET|POST /stations/{id}/media (multipart) · DELETE …/{fileId}                 nouzová hudba, znělky
+POST /stations/{id}/metadata {artist?, title, artworkUrl?} (klíč stanice nebo admin) · GET /stations/{id}/now-playing (S)
+POST /inspector {url} → {jobId}                                               Stream Inspector, výsledek přes /jobs/{id}
+```
+```ts
+type Station = { id: string; name: string; slug: string; customerId: string|null; nodeId: string; instanceIds: string[]; timezone: string; contactEmail: string|null; website: string|null;
+  genre: string|null; description: string|null; logoUrl: string|null; color: string|null; active: boolean; maxListeners: number|null; maxBandwidthBps: number|null;
+  expiresAt: string|null /* dočasný stream */; externalIds: { dab?: string; radiohub?: string; regioplay?: string }; domains: string[];
+  live: { status: 'online'|'backup'|'silent'|'offline'|'disabled'; activeSourceId: string|null; listeners: number; title: string|null; artist: string|null } }
+type StationDetail = Station & { deployment: { status: 'deployed'|'pending'|'failed'; at: string|null; error: string|null } }
+type Source = { id: string; name: string; kind: 'push'|'pull'|'playlist'|'station'; priority: number /* výchozí pořadí, 1 = nejvyšší */; enabled: boolean;
+  url: string|null /* pull */; mountName: string|null; username: string|null; password: Secret /* push */; allowLegacyShoutcast: boolean;
+  playlist: { mode: 'random'|'sequential'; fileIds: string[] }|null; stationSourceId: string|null;
+  connectTimeout: number; silenceThresholdDb: number|null; silenceSeconds: number|null; recoverySeconds: number;
+  status: { state: 'connected'|'connecting'|'silent'|'offline'; since: string|null; codec: string|null; bitrateKbps: number|null; sampleRate: number|null; channels: number|null; ip: string|null; userAgent: string|null; lastError: string|null } }
+type Output = { id: string; name: string; type: 'icecast'|'remote'|'hls'|'dab'|'archive' /* v E1 icecast a remote */;
+  remote: { host: string; port: number; tls: boolean; protocol: 'icecast'|'shoutcast'; mountName: string|null; username: string|null; password: Secret; publicUrl: string|null }|null; instanceId: string|null; mountName: string|null; profileId: string|null /* null = průchod bez překódování */;
+  enabled: boolean; public: boolean; maxListeners: number|null; delaySeconds: number; gainDb: number; listenUrl: string|null;
+  status: { state: 'running'|'failed'|'stopped'; activeSourceId: string|null; cpuPercent: number|null; restarts: number } }
+type RoutingMatrix = { sources: {id,name}[]; outputs: {id,name,type}[]; routes: { sourceId: string; outputId: string; priority: number }[];
+  overrides: { outputId: string|null; sourceId: string; untilAt: string|null; byUsername: string }[]; crossfadeSeconds: number; maxSwitchesPer10Min: number }
+type EncoderProfile = { id: string; name: string; codec: 'mp3'|'aac'|'he-aac'|'he-aac-v2'|'opus'|'vorbis'|'flac'; bitrateKbps: number|null; vbr: boolean; sampleRate: number; channels: 1|2; builtIn: boolean; usedBy: number }
+type Processing = { enabled: boolean; inputGainDb: number; outputGainDb: number; normalize: { enabled: boolean; targetLufs: number }; limiter: { enabled: boolean; thresholdDb: number };
+  compressor: { enabled: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number }; highpassHz: number|null; lowpassHz: number|null;
+  equalizer: { frequency: number; gainDb: number; q: number }[]; stereoWidth: number; preset: string|null }
+type StreamAnalysis = { ok: boolean; finalUrl: string; redirects: string[]; https: boolean; httpStatus: number|null; server: string|null; codec: string|null; bitrateKbps: number|null; measuredBitrateKbps: number|null;
+  sampleRate: number|null; channels: number|null; dnsMs: number|null; connectMs: number|null; firstAudioMs: number|null; lufs: number|null; peakDb: number|null; silent: boolean; icy: Record<string,string>; title: string|null;
+  compatibility: { platform: string; ok: boolean; note: string|null }[]; problems: { code: string; severity: 'info'|'warning'|'critical' }[] }
+```
+```
+POST /stations/{id}/sources/{sourceId}/release → 204    znovu povolí zdroj odstavený po častých výpadcích
+```
+Odstavený zdroj má `status.lastError = 'too_many_outages'`. `Station` má navíc `fallbackTitle` (text, když chybí název skladby). `GET /stations` vrací `live` u všech stanic.
+**Úprava zpracování nebo výstupů krátce odpojí posluchače** (přehrávače se připojí znovu). UI to má říct před uložením. Přepnutí zdroje nikoho neodpojí.
+
+Nouzová hudba běží i bez API. Zdroj `kind: 'station'` přebírá výstup jiné stanice. `status: 'backup'` = hraje jiný než nejvyšší dostupný zdroj.
+
+## 9b. Uživatelé, zákazníci, provoz (admin)
+```
+GET|POST /users · PUT|DELETE /users/{id} · POST /users/{id}/reset-password → {temporaryPassword}   (jen jednou)
+  User = {id,username,email,role,customerId,stationIds[],extraPermissions[],active,totpEnabled,mustChangePassword,lastLoginAt}
+GET|POST /customers · GET|PUT|DELETE /customers/{id}   Customer = {id,name,companyId,vatId,email,phone,address,note,active,stationCount}
+GET|POST /api-keys · DELETE /api-keys/{id} · POST /api-keys/{id}/rotate → {key}   (jen jednou)
+  ApiKey = {id,name,prefix,permissions[],stationIds[],expiresAt,lastUsedAt}
+GET|POST /domains · DELETE /domains/{id} · POST /domains/{id}/verify   Domain = {id,host,stationId,dnsOk,certificateStatus:'pending'|'active'|'failed',notAfter}
+GET  /instances/{id}/logs/{error|access|playlist}?lines=200&search=&level= → {lines:{time,level,text}[]}
+POST /instances/{id}/logs/mark → 204 · GET /instances/{id}/logs/{typ}/download → text/plain
+GET  /audit?page&user&action → stránka {id,time,username,action,target,detail,ip}
+GET|PUT /settings → {statsRetentionDays, sessionRetentionDays, anonymizeIpAfterDays, sampleIntervalSeconds, timezone, requireTotpRoles[], adminAllowedIps[]}
+GET  /openapi.json
+GET|POST /backups · GET /backups/{id}/download · POST /backups/{id}/restore {confirm:true} → {jobId} · DELETE /backups/{id}   Backup = {id,createdAt,sizeBytes,kind:'manual'|'scheduled',encrypted}
+POST /backups/upload  multipart: file (stažená záloha) → Backup   400 `unreadable`, když je poškozená nebo z jiného ORCA_MASTER_KEY. Po obnově je uživatel odhlášen.
+GET|PUT /backups/schedule → {enabled,time,keep}
+```
+
+## 10. Dokumentace (oba)
+```
+GET /docs?lang=cs|en            → {sections:{slug,title,summary,category,order}[]}
+GET /docs/{slug}?lang=cs|en     → {slug,title,updatedAt,markdown}
+GET /docs/hints?lang=cs|en      → Record<sectionKey,{title,what,how,steps:string[],docSlug}>
+GET /docs/search?q=&lang=       → {slug,title,excerpt}[]
+```
+`hints` jsou texty rozbalovacích poznámek. Uživatel stanice dostane jen sekce pro stanice. Klíče: `dashboard, live, listeners, mounts, mount-basic, mount-stream, mount-fallback, mount-recording, mount-advanced, mount-access, relays, master, limits, listen-sockets, tls, authentication, roles, user-lists, directories, http-headers, aliases, ip-access, logging, logs, events, config-apply, config-history, files, stations, users, station-overview, station-listeners, station-tracks, station-export, audit, settings, security, station-connection, account, general, nodes, instances, station-setup, sources, routing, encoders, processing, media, metadata, inspector, customers, api-keys, domains, dashboard-station, monitoring, incidents, archive, audience, reports, automation, billing, ads, intelligence, autodj, players, dab, failover, digital-twin, observatory, quality, economics`. Texty jsou hotové v obou jazycích; prázdné `steps` = sekce se teprve připravuje.
+
+## 11. Co v rozhraní nebude
+- Úprava `basedir`, `logdir`, `webroot`, `adminroot`, `pidfile`, `chroot`, `changeowner`: jen čtení (viz 6).
+- Vlastní moduly (`module`/`handler` u resource): Icecast je nemá pro běžné použití.
+- Zastaralé volby (`burst-on-connect`, `no-yp`, `ssl-*`, starý zápis `authentication type=`): při importu XML se převedou na nové.
+
+## 12. Co se změnilo proti návrhu 1.0
+- `/server/*` → `/dashboard`, `/nodes`, `/instances/{id}`; `/live/mounts` → `/instances/{id}/mounts`; `/config` → `/instances/{id}/config`; `/logs` → `/instances/{id}/logs`.
+- `Me.stationId` → `Me.stations[]`, přibylo `permissions` a dvoufázové ověření.
+- Doplněno: `connection`, `weekday-hour`, historie po stanicích, chybějící volby `AuthRole`, `clusterPassword`, nové klíče nápověd.
+- `/files`, `/certificates`, `/user-lists` zůstávají společné pro celý systém.
+
+## 13. Veřejné rozhraní [E1] (bez přihlášení)
+```
+GET /public/stations/{slug}            → {name, description, logoUrl, color, nowPlaying:{artist,title,artworkUrl,startedAt}|null, streams:{url,codec,bitrateKbps,label}[]}
+GET /public/stations/{slug}/events     SSE: event now-playing
+GET /public/stations/{slug}.m3u · .pls
+GET /player/{slug}                     hotová stránka přehrávače (lze vložit přes iframe)
+```
+
+## 14. Dohled a incidenty [E2, hotovo]
+Časy jsou ISO 8601. `unit` u hodnot: `dB`, `LUFS`, `%`, `kb/s`, `correlation`, `days`, `per 10 min`, nebo `null`.
+```
+GET /monitoring/overview (S) → {online,warning,down, stations:{stationId,name,nodeId,nodeName,state,since,problems:{type,severity,since,incidentId}[],muted,lufs,listeners,…}[]}
+  state: ok|warning|backup|silence|low-level|high-level|clipping|channel-missing|offline   (offline a silence = down)
+GET /monitoring/streams (S) → {outputId,stationId,stationName,name,url,codec,bitrateKbps,probes:{nodeId,location,ok,step,httpStatus,error,checkedAt,failingSince,certificateNotAfter,…časy v ms}[]}[]
+  step = první krok, který selhal: dns|connect|tls|http|audio
+GET /stations/{id}/monitoring (S) → {measured, checks:{type,ok,value,unit,threshold,since}[], audio:{lufsM,lufsS,lufsI,lra,truePeakDb,rmsL,rmsR,peakL,peakR,correlation,clippedPercent,humDb}|null,
+  stream:{mountName,codec,sampleRate,channels,bitrateKbps,httpStatus,connectMs,firstByteMs,firstAudioMs,reconnects,decodeErrors,since,error}|null, probes[], recorders:{point,running,lastSegmentAt}[]}
+GET /stations/{id}/levels?from&to (S) → {step:'second'|'minute'|'hour', points:{time,lufs,peakDb}[]}     do 2 h po sekundách, do 48 h po minutách
+GET /stations/{id}/spectrum (S) → {frequencies[48], levelsDb[48]} · GET /stations/{id}/spectrogram?from&to → image/png
+GET /stations/{id}/quality?from&to (S) → {score|null, parts:{availability,audio,source,metadata,archive}:{score|null,weight,measurements{}}}
+GET /stations/{id}/availability?from&to&countMaintenance=0|1 (S) → {slaTargetPercent, percent|null, outages, mttrSeconds, mtbfSeconds, days:{date,percent}[]}
+GET|PUT /monitoring/rules (admin) → {rules:Rule[], slaTargetPercent, probeSeconds, heartbeatUrl, heartbeat:{sentAt,error}}
+GET|PUT /stations/{id}/monitoring-rules → {rules:Rule[], slaTargetPercent|null, generalSlaTargetPercent}
+  Rule = {type,enabled,threshold|null,seconds,severity,unit,min,max,inherited,default:{enabled,threshold,seconds,severity}}   při PUT stačí type,enabled,threshold,seconds,severity
+  type: node-offline|offline|stream-down|silence|unreachable|service-failed|source-held|backup|channel-missing|clipping|low-level|high-level|antiphase|repeating|format|bitrate|reconnects|recording|disk|certificate|deployment|mono|hum
+POST /stations/{id}/monitoring-rules/test {type:'silence'|'low-level'|'high-level',threshold,seconds,hours} → {count, hits:{from,to}[], measuredHours}
+POST /stations/{id}/listen {outputId?|sourceId?} → {url, expiresAt}     adresa pro <audio>, relativní k serveru, nepočítá se do poslechu
+GET /incidents?state=open|acknowledged|resolved|active&severity&stationId&from&to&lang&page (S) → stránka Incident
+GET /incidents/{id}?lang → Incident + {timeline:{time,kind,detail,text,username}[], recordings:{id,sizeBytes,createdAt,url,expiresAt}[], similar:{last30Days,lastAt}}
+POST /incidents/{id}/{acknowledge|resolve|note} {text?} → detail
+GET|POST /notification-channels · PUT|DELETE …/{id} · POST …/{id}/test → {ok,error}
+  {name,type,language,enabled,config} + {lastSentAt,lastError}. Tajné hodnoty se vracejí jako ********, stejná hodnota při PUT = beze změny.
+  config: email {to[]} · webhook {url,secret} · telegram {botToken,chatId} · slack {url} · teams {url} · zabbix {host,port,hostName,itemKey}
+          sms {to[],provider:'gosms'{clientId,clientSecret,channel}|'smsbrana'{login,password}|'twilio'{accountSid,authToken,from}|'http'{url,method,contentType,body,authorization}}
+          push {provider:'browser'{userIds[]}|'ntfy'{server,topic,token}|'pushover'{token,user,emergency}}
+GET|POST /notification-rules · PUT|DELETE …/{id}   {name,stationId|null,enabled,minSeverity,steps:{afterMinutes,channelIds[]}[],quietHours:{from,to}|null,repeatMinutes|null,notifyResolved}
+GET /notifications?page → historie odeslání {id,incidentId,incidentNumber,channelId,channel,channelType,event,status,attempts,…}
+GET|PUT|DELETE /system/smtp · POST /system/smtp/test {to,settings?} → {ok,error}      settings {host,port,security:'tls'|'starttls'|'none',username,password,from}
+GET /push/key → veřejný klíč · GET|POST /push/subscriptions {endpoint,keys:{p256dh,auth},device} · DELETE …/{id} · POST …/test
+GET|POST /maintenance-windows · PUT|DELETE …/{id}  {scope:'all'|'node'|'station',targetId,from,to,reason} + {createdBy,active}
+GET|POST /encoders (S čte) · PUT|DELETE …/{id}  {stationId,sourceId,name,location,model,software,version,note} + {online,state,ip,detectedSoftware,lastSeenAt,agent}
+```
+SSE `/stream?ticket=…&levels=*|id,id`: událost `levels` (asi 10× za sekundu, jen pro vyžádané stanice), `incident` při každé změně.
+
+## 15. Archiv [E2, hotovo]
+```
+GET|PUT /stations/{id}/recording → {enabled,points:('input'|'output')[],mode:'copy'|'encode',profileId,segmentMinutes:1|5|10|15|30|60,retentionDays,storage:'local'|'remote'|'both'} + {recorders[],usage:{bytes,localBytes,remoteBytes,oldest,newest,bytesPerDay,expectedBytes}}
+  PUT ?dryRun=1 → {wouldDelete:{files,bytes}}     ukázat před zkrácením doby uchování
+GET|PUT /archive/storage (admin) {type:'none'|'nas'|'s3',endpoint,region,bucket,prefix,accessKey,secretKey,lockDays} + {nodes:{nodeId,name,localTotalBytes,localFreeBytes,remoteTotalBytes,remoteFreeBytes,waitingFiles,error}[]}
+POST /archive/storage/test → {results:{nodeId,name,ok,error,freeBytes}[]}
+GET /stations/{id}/archive/timeline?from&to&point (S) → {segments:{from,to,ok}[],gaps[],recordedUntil,tracks[],incidents[],protected[],programmes[]}      nejvýš 8 dní
+GET /stations/{id}/archive/play?from&to&point (S) → {url,expiresAt,from,to}      nejvýš 1 h
+GET /stations/{id}/archive/completeness?from&to → {percent,missingSeconds,days[],gaps[],damaged[],files,verifiedFiles} · POST …/archive/verify {from,to} → {files}
+GET|POST /stations/{id}/archive/exports {from,to,point,format,name} · DELETE …/{id} · GET|POST …/shares {from,to,expiresAt,password?} · DELETE …/{id} · GET|POST …/protect {from,to,reason} · DELETE …/{id} · GET …/access (záznam přístupů)
+```
+Zvuk a stránky ke sdílení mají podepsané relativní adresy `/api/v1/clips/…` a `/share/…`.
+
+## 15b. Verze a aktualizace [E2, hotovo]
+```
+GET /system/version (kdokoli přihlášený) → {server,api,minUi,builtAt}
+GET /system/update (admin) → {current,latest,available,checkedAt,notes:{cs,en},state:'idle'|'running'|'done'|'failed'|'rolled_back',startedAt,finishedAt,error,affectsBroadcast,command}
+```
+Aktualizace se spouští příkazem na serveru, UI ho jen ukazuje. Během ní API chvíli neodpovídá, zkoušet znovu po 5 s se stejným tokenem.
+
+## 15c. Program, metadata, AutoDJ [E3]
+```
+GET|POST /stations/{id}/schedule {title,host,startsAt,durationMinutes,recurrence,kind:'live'|'playlist'|'relay'|'syndicated',refId}
+GET|POST /stations/{id}/playlists · GET|POST /stations/{id}/library (skladby: artist,title,category,cueIn,cueOut,weight) · GET|POST /stations/{id}/djs
+GET|PUT /stations/{id}/metadata-inputs {type:'icy'|'http'|'xml'|'json',priority,url,mapping,delaySeconds,staleAfterMinutes}
+GET /stations/{id}/metadata/history (S) · GET|PUT /stations/{id}/integrations {radiohub,regioplay,dab,webhooks[]}
+GET|POST /stations/{id}/podcasts · GET /podcasts/{slug}/feed.xml
+```
+
+## 16. Pokročilá analytika a hudba [E3]
+```
+GET /stations/{id}/audience/{retention|new-vs-returning|devices|os|apps|regions|cities}?from&to (S) → {items:{key,value,share,estimated}[]}
+GET /audience/compare?stationIds=&from&to&compareFrom&compareTo (S) → {series:{key,label,points[]}[]}
+GET /stations/{id}/music/{tracks|artists|rotation|impact}?from&to (S) → impact: {artist,title,plays,listenerChange,expectedChange,samples,reliable}[]
+GET /stations/{id}/music/report?type=osa|intergram&from&to → {jobId}
+GET|POST /reports {name,type,stationIds[],schedule:'daily'|'weekly'|'monthly'|null,recipients[],format:'pdf'|'xlsx'|'csv'} · GET /reports/{id}/runs
+```
+
+## 17. Obchod [E4] a inteligence [E5]
+```
+GET|POST /plans · GET /customers/{id}/subscription (S) · GET /customers/{id}/usage?month= (S) → {items:{metric,used,limit,unit}[]} · GET /invoices (S) · GET /invoices/{id}/pdf
+GET|POST /campaigns {name,advertiser,from,to,spots[],stationIds[],hours,weekdays,type:'pre-roll'|'mid-roll'} · GET /campaigns/{id}/report → {impressions,completed,proofOfPlay[]}
+GET|POST /tickets (S) · GET /costs?month= → {stations:{stationId,cost,revenue,margin}[],nodes:{nodeId,cost}[]}
+GET|POST /balancer/groups {name,instanceIds[],strategy:'least-load'|'geo',healthy}
+GET /stations/{id}/transcripts?q=&from&to (S) → {time,text,speaker,kind:'speech'|'music'}[] · POST /intelligence/ask {question} → {answer, sources:{type,id,time}[]}
+GET /signal-dna/{stationId} → {points:{name,match,delayMs,checkedAt}[]} · GET /digital-twin → {nodes:{id,type,label,state}[],edges:{from,to}[]} · POST /digital-twin/simulate {offline:[id]} → {affected:{stationId,hasBackup}[]}
+GET|POST /observatory/streams {name,url} → + {online,codec,bitrateKbps,uptime30d,lastChangeAt}
+```
+
+## 18. Doplňky podle AzuraCastu
+```
+[E2] GET|POST /auth/passkeys · POST /users/{id}/impersonate → {token} (zápis do auditu; Me.impersonatedBy) · GET /stations/{id}/storage (S) → {usedBytes, quotaBytes, byKind}
+[E3] GET /stations/{id}/library/browse?path= → {folders[],files:{id,path,artist,title,album,durationSeconds,artworkUrl,cueIn,cueOut,playlistIds[],customFields}[]} · POST …/library/{mkdir|rename|delete|bulk}
+     GET …/library/{fileId}/waveform → {points[]} · GET …/library/export.csv · POST …/library/import
+     GET|POST /stations/{id}/sftp-users · GET /stations/{id}/queue → {id,artist,title,playAt,playlist}[] · DELETE …/queue/{id} · POST /stations/{id}/skip
+     POST /stations/{id}/playlists/import (M3U/PLS) · GET /stations/{id}/dj-sessions → {id,djId,from,to,recordingUrl}[]
+     GET|PUT /stations/{id}/on-demand {enabled,rightsConfirmed,playlistIds[],allowDownload}
+     GET|POST /stations/{id}/connectors {type:'discord'|'mastodon'|'bluesky'|'telegram'|'tunein'|'radiode'|'matomo'|'google-analytics'|'webhook'|'email', triggers[], template, config}
+       triggers: song-changed, song-changed-live, listener-gained, listener-lost, live-connect, live-disconnect, station-online, station-offline
+     GET /player/{slug}/{schedule|history|requests}   vložitelné stránky · GET|PUT /stations/{id}/public-page {customCss, defaultArtworkUrl, installable}
+     GET|PUT /stations/{id}/custom-script {code} · POST …/custom-script/check → {valid, errors[]}   jen admin
+```
+
+## 19. Co přibylo při stavbě (server ho už vrací)
+- **První spuštění**: jednorázový kód vypíše instalace, `POST /setup {token, username, password}`.
+- 403 s kódem `totp_setup_required`: role musí mít dvoufázové ověření, UI pošle uživatele rovnou do jeho nastavení.
+- `POST /users` vrací i `temporaryPassword` (zobrazí se jen jednou).
+- `POST /api-keys/{id}/rotate`: starý klíč platí ještě 24 hodin.
+- `PUT /instances/{id}/config/xml` vrací `ignored[]` se seznamem voleb, které nešlo převést.
+- SSE událost `server` a varování na dashboardu nesou `instanceId`.
+- Typy aktivity navíc: `source-held` (zdroj odstavený po častých výpadcích), `service-failed`.
+- `restartRequired` a `requiresRestart` jsou v této verzi vždy `false`.
+- `GET /system/features` → `{features:{klíč:boolean}}`. Hotové: `stations, instances, nodes, routing, encoders, processing, media, metadata, inspector, statistics, players, users, customers, apikeys, domains, backups, logs, audit, docs`. Připravujeme: `monitoring, incidents, archive, autodj, audience, music, reports, automation, billing, ads, intelligence, dab, failover, digital-twin, observatory, quality, economics, encoders-monitoring`.
+- Názvy tlačítek, na které odkazuje dokumentace: *Znovu povolit / Allow again* (odstavený zdroj), *Automaticky / Automatic* (zrušení ručního přepnutí), *Zobrazit změny / Show changes*, *Použít / Apply*, *Obnovit / Restore*, *Vygenerovat nové heslo / Generate new password*, *Ověřit / Verify*, *Přidat uzel / Add node*, *Stáhnout CSV / Download CSV*.

@@ -13,7 +13,7 @@ import type { IcecastConfig } from '../icecast.ts'
 
 const text = (n: number) => z.string().max(n).nullable().default(null)
 const url = z.url({ protocol: /^https?$/ }).max(1000)
-const MountName = z.string().regex(/^\/[^\s?#<>"\\]{1,200}$/).refine(m => !/^\/(admin|api|player|files|auth)(\/|$)|\.\./.test(m), 'Reserved path')
+const MountName = z.string().regex(/^\/[^\s?#<>"\\]{1,200}$/).refine(m => !/^\/(admin|api|player|share|files|auth)(\/|$)|\.\./.test(m), 'Reserved path')
 const StationBody = z.object({
   name: z.string().trim().min(1).max(200), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/), customerId: z.uuid().nullable().default(null), nodeId: z.uuid().optional(), timezone: z.string().max(60).default('Europe/Prague'),
   contactEmail: z.email().nullable().default(null), website: url.nullable().default(null), genre: text(200), description: text(1000), logoUrl: url.nullable().default(null), color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().default(null),

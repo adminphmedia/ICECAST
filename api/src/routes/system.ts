@@ -1,13 +1,17 @@
 import { X509Certificate, createPrivateKey } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { resolve4, resolve6 } from 'node:dns/promises'
 import { type App, z, Id } from '../http.ts'
 import { q, one, type Row } from '../db.ts'
 import { audit, isStaff, userActor, type Actor } from '../auth.ts'
 import { encrypt, newToken } from '../crypto.ts'
+import { env } from '../env.ts'
 import { ApiError, conflict, invalid, notFound } from '../errors.ts'
-import { bus } from '../live.ts'
+import { bus, watchers } from '../live.ts'
+import type { LevelFrame } from '../monitoring.ts'
+import { incidentView } from '../incidents.ts'
+import { langOf } from './monitoring.ts'
 import { touchNode } from '../compile.ts'
 import { mediaPath, mediaView, storeMedia } from '../media.ts'
 import { addBackup, backupFile, createBackup, deleteBackup, restoreBackup } from '../backup.ts'
@@ -17,13 +21,22 @@ import type { IcecastConfig } from '../icecast.ts'
 
 const SYS = { config: { perm: 'system:write' as const } }
 const touchAll = async () => { for (const n of await q('select id from nodes')) await touchNode(n.id) }
-const LIVE = ['stations', 'instances', 'nodes', 'routing', 'encoders', 'processing', 'media', 'metadata', 'playout', 'inspector', 'statistics', 'players', 'users', 'customers', 'apikeys', 'domains', 'backups', 'logs', 'audit', 'docs']
-const LATER = ['monitoring', 'incidents', 'archive', 'autodj', 'audience', 'music', 'reports', 'automation', 'billing', 'ads', 'intelligence', 'dab', 'failover', 'digital-twin', 'observatory', 'quality', 'economics', 'encoders-monitoring']
+const LIVE = ['stations', 'instances', 'nodes', 'routing', 'encoders', 'processing', 'media', 'metadata', 'playout', 'inspector', 'statistics', 'players', 'users', 'customers', 'apikeys', 'domains', 'backups', 'logs', 'audit', 'docs', 'monitoring', 'incidents', 'archive', 'quality', 'encoders-monitoring', 'notifications']
+const LATER = ['autodj', 'audience', 'music', 'reports', 'automation', 'billing', 'ads', 'intelligence', 'dab', 'failover', 'digital-twin', 'observatory', 'economics', 'status-page']
+
+const VERSION = readFileSync(new URL('../../../VERSION', import.meta.url), 'utf8').trim(), builtAt = statSync(new URL('../../../VERSION', import.meta.url)).mtime.toISOString()
+const newer = (a: string, b: string) => { const [x, y] = [a, b].map(v => v.split('.').map(n => parseInt(n, 10) || 0)); for (let i = 0; i < 3; i++) if ((x![i] ?? 0) !== (y![i] ?? 0)) return (x![i] ?? 0) > (y![i] ?? 0); return false }
 
 const tickets = new Map<string, { actor: Actor; until: number }>()
 
 export default async function (app: App) {
   app.get('/system/features', { config: { perm: 'any' } }, async () => ({ features: { ...Object.fromEntries(LATER.map(f => [f, false])), ...Object.fromEntries(LIVE.map(f => [f, true])) } }))
+  // The oldest interface that still works with this server, and the version of the contract.
+  app.get('/system/version', { config: { perm: 'any' } }, async () => ({ server: VERSION, api: '2.2', minUi: '1.0.0', builtAt }))
+  app.get('/system/update', SYS, async () => {
+    const s = await readFile(`${env.stateDir}/update.json`, 'utf8').then(JSON.parse, () => null), latest = s?.latest ?? null
+    return { current: VERSION, latest, available: latest !== null && newer(latest, VERSION), checkedAt: s?.checkedAt ?? null, notes: s?.notes ?? null, state: s?.state ?? 'idle', startedAt: s?.startedAt ?? null, finishedAt: s?.finishedAt ?? null, error: s?.error ?? null, affectsBroadcast: s?.affectsBroadcast ?? null, command: `cd ${s?.folder ?? 'orca'} && sudo ./update.sh` }
+  })
   app.get('/health', { config: { perm: 'public' } }, async () => { await one('select 1'); return { ok: true } })
 
   // ---- files served by Icecast ---------------------------------------------------------------
@@ -177,7 +190,7 @@ export default async function (app: App) {
     tickets.set(ticket, { actor: req.actor, until: Date.now() + 30_000 })
     return { ticket }
   })
-  app.get('/stream', { config: { perm: 'public' }, schema: { querystring: z.object({ ticket: z.string() }) } }, async (req, rep) => {
+  app.get('/stream', { config: { perm: 'public' }, schema: { querystring: z.object({ ticket: z.string(), levels: z.string().max(8000).optional() }) } }, async (req, rep) => {
     const t = tickets.get(req.query.ticket)
     tickets.delete(req.query.ticket)
     if (!t || t.until < Date.now()) throw new ApiError(401, 'unauthenticated', 'The ticket has expired')
@@ -191,6 +204,20 @@ export default async function (app: App) {
     const on: [string, (d: any) => void][] = [
       ['track', d => mine(d.stationId) && send('track', d)], ['activity', d => mine(d.stationId) && send('activity', d)], ['source-switch', d => mine(d.stationId) && send('source-switch', d)], ['config', d => admin && send('config', d)],
     ]
+    // Level meters: ?levels=* or a list of stations. Two measurements a second and station; the UI fades between them.
+    const wanted = req.query.levels ? new Set(req.query.levels.split(',')) : null, sees = a.permissions.has('monitoring:read')
+    if (wanted && sees) {
+      const show = (id: string) => (wanted.has('*') || wanted.has(id)) && mine(id)
+      on.push(['levels', (l: LevelFrame[]) => { const x = l.filter(f => show(f.stationId)); if (x.length) send('levels', x) }])
+      const all = (await q('select id from stations where active')).map(s => s.id as string), f = () => (wanted.has('*') ? all : [...wanted]).filter(mine)
+      watchers.add(f)
+      res.on('close', () => watchers.delete(f))
+    }
+    if (a.permissions.has('incidents:read')) on.push(['incident-changed', (id: string) => void (async () => {
+      const i = await one('select * from incidents where id=$1', [id])
+      if (!i || (a.stationIds && (i.station_id ? !a.stationIds.has(i.station_id) : !await one('select 1 from stations where node_id=$1 and id=any($2)', [i.node_id, [...a.stationIds]])))) return
+      send('incident', await incidentView(i, langOf({ actor: a, query: {} } as never), a.stationIds))
+    })().catch(e => req.log.warn({ err: e }, 'stream'))])
     for (const [e, f] of on) bus.on(e, f)
     const tick = async (n: number) => {
       const inst = await q('select * from instances order by created_at, id')

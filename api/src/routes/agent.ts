@@ -1,15 +1,19 @@
 import { createHmac } from 'node:crypto'
 import { createReadStream } from 'node:fs'
+import type { Readable } from 'node:stream'
 import type { FastifyRequest } from 'fastify'
 import { type App, z, Id } from '../http.ts'
 import { q, one, type Row } from '../db.ts'
 import { newToken, sha256, derive } from '../crypto.ts'
 import { ApiError, notFound } from '../errors.ts'
 import { playoutLeads, publish } from '../playout.ts'
-import { addEvent, bus, instanceReport, live, setNowPlaying, type NodeReport } from '../live.ts'
+import { addEvent, bus, watchedStations, instanceReport, live, setNowPlaying, type NodeReport } from '../live.ts'
 import { desiredState } from '../compile.ts'
 import { lookup, playerOf } from '../geo.ts'
 import { mediaPath } from '../media.ts'
+import { MIME, storeClip } from '../clips.ts'
+import { agentProblem, recordGap } from '../incidents.ts'
+import type { LevelFrame, LevelMinute, SegmentReport } from '../monitoring.ts'
 
 export type SyncBody = {
   agentVersion: string; appliedRevision: number; applyError: string | null; report: NodeReport
@@ -17,6 +21,7 @@ export type SyncBody = {
   minutes: { bucket: string; instanceId: string; mountName: string; stationId: string | null; samples: number; listenersSum: number; listenersMax: number; bytesOut: number; onlineSamples: number }[]
   hosts: { bucket: string; cpuPercent: number; memoryPercent: number; netOutBps: number; netInBps: number; diskPercent: number }[]
   sessions: { instanceId: string; mountName: string; stationId: string | null; codec: string | null; bitrate: number | null; endedAt: string; duration: number; ip: string; username: string | null; userAgent: string | null; referer: string | null; bytesOut: number }[]
+  levels: LevelMinute[]; segments: SegmentReport[]
   failedRevision?: number
     results: { id: string; ok: boolean; result?: unknown; error?: string }[]
 }
@@ -41,7 +46,10 @@ export default async function (app: App) {
   })
 
   app.post('/agent/sync', { ...pub, bodyLimit: 20 << 20, schema: { hide: true } }, async req => {
-    const n = await nodeOf(req), b = req.body as SyncBody
+    const n = await nodeOf(req), b = { ...(req.body as SyncBody) }
+    // An older agent, during an update, does not know these yet.
+    b.levels ??= []; b.segments ??= []
+    if (!live.has(n.id)) await recordGap(n)
     const wasOffline = Date.now() - (live.get(n.id)?.at ?? 0) > 15_000
     live.set(n.id, { ...b.report, at: Date.now() })
     await q('update nodes set last_seen_at=now(), agent_version=$2, applied_revision=$3, apply_error=$4 where id=$1', [n.id, b.agentVersion, b.appliedRevision, b.applyError])
@@ -62,6 +70,12 @@ export default async function (app: App) {
         select i.id,s.id,x.m,x.a,x.b,x.d,x.ip,x.h,x.c,x.p,x.ua,x.r,x.u,x.o,x.k,x.br,x.x from jsonb_to_recordset($1::jsonb) x(i uuid,st uuid,m text,a timestamptz,b timestamptz,d int,ip text,h text,c text,p text,ua text,r text,u text,o bigint,k text,br int,x text)
         join instances i on i.id=x.i and i.node_id=$2 left join stations s on s.id=x.st on conflict do nothing`, [JSON.stringify(rows), n.id])
     }
+    if (b.levels.length) await q(`insert into levels select s.id, x.bucket, x.lufs, x.peak, x."lufsAvg", x."peakMax", x."silentSeconds", x."badSeconds", x.seconds, x."bitrateKbps"
+        from jsonb_to_recordset($1::jsonb) x(bucket timestamptz, "stationId" uuid, lufs real[], peak real[], "lufsAvg" real, "peakMax" real, "silentSeconds" int, "badSeconds" int, seconds int, "bitrateKbps" int) join stations s on s.id=x."stationId" and s.node_id=$2 on conflict do nothing`, [JSON.stringify(b.levels), n.id])
+    // Reported again when the file has been copied to the remote storage.
+    if (b.segments.length) await q(`insert into archive_segments(id,station_id,node_id,point,started_at,ended_at,path,size_bytes,sha256,codec,local,remote) select distinct on (x.id) x.id, x."stationId", $2, x.point, x."startedAt", x."endedAt", x.path, x."sizeBytes", x.sha256, x.codec, x.local, x.remote
+        from jsonb_array_elements($1::jsonb) with ordinality e(v, o), jsonb_to_record(e.v) x(id uuid, "stationId" uuid, point text, "startedAt" timestamptz, "endedAt" timestamptz, path text, "sizeBytes" bigint, sha256 text, codec text, local boolean, remote boolean) order by x.id, e.o desc
+        on conflict (id) do update set local=excluded.local, remote=excluded.remote where archive_segments.node_id=$2`, [JSON.stringify(b.segments), n.id])
     const fresh = b.events.filter(e => e.seq > n.last_event_seq)
     if (fresh.length) await q('update nodes set last_event_seq=$2 where id=$1', [n.id, fresh.at(-1)!.seq])
     for (const e of fresh) await onEvent(n, e).catch(err => req.log.error({ err, event: e }, 'event'))
@@ -70,7 +84,7 @@ export default async function (app: App) {
       bus.emit(`command:${r.id}`)
     }
     bus.emit('live', n.id)
-    return { state: b.appliedRevision !== n.desired_revision && !(b.applyError && b.failedRevision === n.desired_revision) ? await desiredState(n.id) : null }
+    return { state: b.appliedRevision !== n.desired_revision && !(b.applyError && b.failedRevision === n.desired_revision) ? await desiredState(n.id) : null, watch: watchedStations() }
   })
 
   /** Held open until there is something to do, so commands start at once. */
@@ -82,6 +96,23 @@ export default async function (app: App) {
       if (cmds.length || rev !== req.query.revision || Date.now() > until || req.raw.destroyed) return { commands: cmds.sort((a, b) => a.created_at - b.created_at).map(c => ({ id: c.id, kind: c.kind, args: c.args })), revision: rev }
       await new Promise<void>(r => { const done = () => { clearTimeout(t); bus.off(`wake:${n.id}`, done); r() }, t = setTimeout(done, Math.max(1, until - Date.now())); bus.on(`wake:${n.id}`, done) })
     }
+  })
+  app.post('/agent/levels', { ...pub, schema: { hide: true } }, async req => { await nodeOf(req); bus.emit('levels', (req.body as { frames: LevelFrame[] }).frames); return { ok: true } })
+  await app.register(async plugin => {
+    const up = plugin as App
+    up.removeAllContentTypeParsers()
+    up.addContentTypeParser('application/octet-stream', (_r, body, done) => done(null, body))
+    up.post('/agent/clips/:id', { ...pub, bodyLimit: 20 * 2 ** 30, schema: { hide: true, params: Id, querystring: z.object({ stationId: z.uuid(), kind: z.enum(['incident', 'clip']), seconds: z.coerce.number().optional(), ext: z.string().default('mp3') }) } }, async (req, rep) => {
+      const n = await nodeOf(req), { stationId, kind, ext } = req.query, id = req.params.id
+      if (!(ext in MIME) || !await one('select 1 from stations where id=$1 and node_id=$2', [stationId, n.id]) && kind === 'incident') { (req.body as Readable).resume(); return { ok: false } }
+      if (kind === 'incident') {
+        const p = await one('select incident_id, type, started_at from problems where id=$1', [id])
+        await q("insert into clips(id,station_id,incident_id,kind,name) values ($1,$2,$3,'incident',$4) on conflict do nothing", [id, stationId, p?.incident_id ?? null, `incident ${p?.type ?? ''} ${p?.started_at?.toISOString().slice(0, 19).replaceAll(':', '-') ?? ''}`])
+      } else if (!await one("select 1 from clips where id=$1 and status='preparing'", [id])) { (req.body as Readable).resume(); return { ok: false } }
+      await storeClip(id, req.body as Readable, ext)
+      rep.code(201)
+      return { ok: true }
+    })
   })
   app.get('/agent/media/:id', { ...pub, schema: { hide: true, params: Id } }, async (req, rep) => {
     const n = await nodeOf(req)
@@ -96,6 +127,7 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
   const time = new Date(e.at * 1000), stationId = known(e.stationId), instanceId = known(e.instanceId), str = (k: string) => typeof e[k] === 'string' ? (e[k] as string).slice(0, 500) : ''
   const base = { time, stationId, instanceId, nodeId: n.id }
   switch (e.kind) {
+    case 'problems-reset': case 'problem-start': case 'problem-end': return agentProblem(n, e, time)
     case 'switch': {
       const names = new Map((await q('select id, data from sources where station_id=$1', [stationId])).map(s => [s.id, s.data.name as string]))
       const from = str('from'), to = str('to')

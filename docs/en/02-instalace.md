@@ -14,7 +14,7 @@ Capacity: each output that converts the format uses part of one processor core. 
 
 ## Installation
 ```
-git clone REPOSITORY_ADDRESS orca
+git clone -b stable https://github.com/adminphmedia/ICECAST.git orca
 cd orca
 ./install.sh stream.example.org https://my-app.lovable.app
 ```
@@ -33,7 +33,7 @@ The file `.env` contains the key `ORCA_MASTER_KEY`. It encrypts stored passwords
 The server requests and renews the certificate for its domain by itself. This needs a correct DNS record and open ports 80 and 443. Over HTTPS, streams have an address without a port, for example `https://stream.example.org/radio.mp3`. Browsers on HTTPS pages do not play streams without HTTPS, so always use this address on websites.
 
 ## E-mail
-For forgotten passwords to work, fill in `SMTP_URL` and `MAIL_FROM` in `.env` and run `./install.sh` again.
+Set up outgoing mail in the administration in **Settings → Outgoing mail**. Forgotten passwords and notifications need it.
 
 ## Countries of listeners
 The server cannot tell the country by itself. It needs a database in the MMDB format, for example GeoLite2 City by MaxMind (free after registration, under their licence). Upload it with `docker compose cp GeoLite2-City.mmdb api:/data/geoip.mmdb` and run `docker compose restart api`.

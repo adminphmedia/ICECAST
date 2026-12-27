@@ -8,7 +8,6 @@ These parts of the menu are marked *Coming soon* and do not work yet.
 
 | Stage | Modules |
 |---|---|
-| 2 | Monitoring Center, incidents, notifications, broadcast archive |
 | 3 | AutoDJ, schedule, replay, detailed audience and music analysis, reports |
 | 4 | Advertising, billing, costs and revenue, managed failover between servers |
 | 5 | Automation, intelligence, Digital Twin, Radio Observatory |
