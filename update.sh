@@ -38,10 +38,10 @@ J
   chmod 644 state/update.json.new; mv state/update.json.new state/update.json
 }
 
-git fetch -q --tags --prune origin 2>/dev/null || { report failed "The repository cannot be reached"; fail "The repository cannot be reached. If it is private now, run ./update.sh --key"; }
+git fetch -q --prune origin 2>/dev/null || { report failed "The repository cannot be reached"; fail "The repository cannot be reached. If it is private now, run ./update.sh --key"; }
 if [ -z "$TARGET" ]; then
-  TARGET="$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)"
-  [ -n "$TARGET" ] || TARGET=origin/main
+  # Released versions are on the branch stable, work in progress on main.
+  TARGET=origin/stable; git rev-parse --verify -q origin/stable >/dev/null || TARGET=origin/main
 fi
 NEW="$(git rev-parse --verify -q "$TARGET^{commit}")" || fail "Unknown version $TARGET"
 if git merge-base --is-ancestor "$NEW" "$OLD"; then NEW="$OLD"; fi

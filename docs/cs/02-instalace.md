@@ -14,7 +14,7 @@ Kolik místa a výkonu: každý výstup s převodem formátu zabere část jedno
 
 ## Instalace
 ```
-git clone ADRESA_REPOZITARE orca
+git clone -b stable https://github.com/adminphmedia/ICECAST.git orca
 cd orca
 ./install.sh stream.example.org https://moje-aplikace.lovable.app
 ```

@@ -14,7 +14,7 @@ Capacity: each output that converts the format uses part of one processor core. 
 
 ## Installation
 ```
-git clone REPOSITORY_ADDRESS orca
+git clone -b stable https://github.com/adminphmedia/ICECAST.git orca
 cd orca
 ./install.sh stream.example.org https://my-app.lovable.app
 ```
