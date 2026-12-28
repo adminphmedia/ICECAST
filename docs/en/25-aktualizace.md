@@ -1,7 +1,7 @@
 ---
 title: Updating the server
 summary: A new version with one command, with a backup and a way back
-category: Administration
+category: Management
 audience: admin
 ---
 A new version is not installed from scratch. Only what is new is added. Stations, settings, passwords, statistics and recordings stay.

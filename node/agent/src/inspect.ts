@@ -142,3 +142,28 @@ export async function inspect(url: string, allowPrivate = false) {
     return r
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
+
+const KINDS: [RegExp, string][] = [[/mpeg|mp3/i, 'mp3'], [/aacp/i, 'he-aac'], [/aac|mp4/i, 'aac'], [/opus/i, 'opus'], [/flac/i, 'flac'], [/ogg/i, 'vorbis']]
+/** Does somebody's stream answer, in which format and with what title? Nothing is kept from the sound. */
+export async function glance(url: string, allowPrivate = false) {
+  const r = { ok: false, error: null as string | null, httpStatus: null as number | null, finalUrl: url, movedTo: null as string | null, server: null as string | null, name: null as string | null, codec: null as string | null, bitrateKbps: null as number | null, title: null as string | null, firstAudioMs: null as number | null }
+  try {
+    let u = new URL(url), permanent = true
+    for (let hop = 0; hop < 6; hop++) {
+      const a = await fetchAudio(u, 2, allowPrivate), h = a.headers, start = a.body.toString('latin1', 0, 4096)
+      let next: string | undefined = a.status >= 300 && a.status < 400 ? h.location : undefined
+      if (next) permanent &&= a.status === 301 || a.status === 308
+      else if (a.status === 200 && /^\s*(#EXTM3U|\[playlist\])/i.test(start)) {
+        if (start.includes('#EXT-X-')) return { ...r, ok: true, httpStatus: 200, finalUrl: u.href, codec: 'hls', firstAudioMs: a.firstMs }
+        permanent = false; next = /^(?:File\d+=)?(https?:\/\/\S+)/im.exec(start)?.[1]
+      }
+      if (next) { u = new URL(next, u); if (!/^https?:$/.test(u.protocol)) throw new Error('bad_redirect'); continue }
+      const every = Number(h['icy-metaint']), { audio, title } = every > 0 ? splitIcy(a.body, every) : { audio: a.body, title: null }, type = h['content-type'] ?? ''
+      Object.assign(r, { httpStatus: a.status, finalUrl: u.href.replace(/\/\/[^@/]*@/, '//'), movedTo: hop && permanent ? u.href : null, server: h.server ?? null, name: h['icy-name'] || h['ice-name'] || null, title, firstAudioMs: a.firstMs, codec: type.includes('ogg') && start.includes('OpusHead') ? 'opus' : KINDS.find(([x]) => x.test(type))?.[1] ?? null, bitrateKbps: Number(/^\d+/.exec(h['icy-br'] ?? '')?.[0]) || Number(/bitrate=(\d+)/.exec(h['ice-audio-info'] ?? '')?.[1]) || null })
+      r.error = a.status !== 200 ? 'http_error' : /text\/html/.test(type) ? 'not_audio' : audio.length < 2000 ? 'no_audio' : null
+      r.ok = r.error === null
+      return r
+    }
+    throw new Error('many_redirects')
+  } catch (e) { r.error = (e as Error).message.slice(0, 100); return r }
+}

@@ -12,6 +12,7 @@ const TABLES: [string, string[]][] = [
   ['encoder_profiles', ['id']], ['stations', ['id']], ['user_stations', ['user_id', 'station_id']], ['media_files', ['id']], ['sources', ['id']], ['outputs', ['id']], ['playlists', ['id']], ['programmes', ['id']], ['sftp_users', ['id']], ['podcasts', ['id']], ['integrations', ['id']], ['reports', ['id']], ['domains', ['id']],
   ['notification_channels', ['id']], ['notification_rules', ['id']], ['maintenance_windows', ['id']], ['encoders', ['id']], ['protected_ranges', ['id']], ['playout_links', ['id']],
   ['invoices', ['id']], ['campaigns', ['id']], ['tickets', ['id']], ['ticket_messages', ['id']], ['automations', ['id']], ['passkeys', ['id']], ['identities', ['provider', 'subject']],
+  ['watches', ['id']], ['knowledge', ['id']], ['patterns', ['id']], ['observed', ['id']], ['studio_agents', ['id']],
 ]
 const dir = `${env.dataDir}/backups`
 

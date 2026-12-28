@@ -1,6 +1,8 @@
 import { createHmac } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, rename } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import type { FastifyRequest } from 'fastify'
 import { type App, z, Id } from '../http.ts'
 import { q, one, type Row } from '../db.ts'
@@ -14,6 +16,7 @@ import { mediaPath } from '../media.ts'
 import { env } from '../env.ts'
 import { metadataOf, offer } from '../metadata.ts'
 import { MIME, storeClip } from '../clips.ts'
+import { speechPath } from '../speech.ts'
 import { spotOnAir } from '../ads.ts'
 import { agentProblem, recordGap } from '../incidents.ts'
 import type { LevelFrame, LevelMinute, SegmentReport } from '../monitoring.ts'
@@ -115,6 +118,15 @@ export default async function (app: App) {
       } else if (!await one("select 1 from clips where id=$1 and status='preparing'", [id])) { (req.body as Readable).resume(); return { ok: false } }
       await storeClip(id, req.body as Readable, ext)
       rep.code(201)
+      return { ok: true }
+    })
+    /** Speech to be written down, and samples of a listening test. Only what was asked for is accepted. */
+    up.post('/agent/audio/:id', { ...pub, bodyLimit: 500 << 20, schema: { hide: true, params: Id } }, async req => {
+      await nodeOf(req)
+      const id = req.params.id
+      if (!await one("select 1 from transcripts where id=$1 and status='working' union all select 1 from codec_tests where status='preparing' and data->'variants' @> $2::jsonb", [id, JSON.stringify([{ id }])])) { (req.body as Readable).resume(); throw notFound() }
+      await mkdir(`${env.dataDir}/speech`, { recursive: true })
+      await pipeline(req.body as Readable, createWriteStream(`${speechPath(id)}.part`)); await rename(`${speechPath(id)}.part`, speechPath(id))
       return { ok: true }
     })
   })

@@ -1,5 +1,16 @@
 # What is new
 
+## 0.5.0
+- **Transcripts and AI:** what was said can be searched; watched words, summaries, questions to the archive with links to the recording, explanations of faults, a knowledge base, advice for music and a synthetic voice. Everything waits for approval and needs a key to a service.
+- **Sound comparison:** whether the input, outputs, FM and DAB+ play the same and with what delay, including levelling. Spots, jingles and songs are found by their sound.
+- **Test of formats:** listeners rate samples without knowing which is which.
+- **Digital Twin:** what happens when a server or source fails, weak points and early warnings.
+- **Streams of others:** availability, changes and proposals of new addresses.
+- **DAB+:** the state of multiplexes for reading only; the broadcast does not depend on it.
+- **Studio:** going live straight from a browser, and ORCA Encoder for a studio computer with signed updates.
+- **Player:** listening from the start of the programme and AirPlay.
+- **Fixed:** a title from another system stays in the stream when the AutoDJ starts its next song.
+
 ## 0.4.0
 - **More servers:** one address for listeners chooses a working server, a standby takes a station over after a failure, a server can be emptied before maintenance.
 - **Customers and billing:** plans by usage, drafts and invoices (PDF with a payment QR code, ISDOC), partners with their own brand, requests, costs and margins.

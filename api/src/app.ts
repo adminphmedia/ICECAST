@@ -1,4 +1,5 @@
 import cors from '@fastify/cors'
+import websocket from '@fastify/websocket'
 import multipart from '@fastify/multipart'
 import rateLimit from '@fastify/rate-limit'
 import swagger from '@fastify/swagger'
@@ -27,6 +28,9 @@ import ads, { publicAds } from './routes/ads.ts'
 import automation, { mcp } from './routes/automation.ts'
 import security from './routes/security.ts'
 import operations, { metrics, statusPages } from './routes/operations.ts'
+import intelligence from './routes/intelligence.ts'
+import signal, { codecPages } from './routes/signal.ts'
+import studio from './routes/studio.ts'
 import { useApp } from './actions.ts'
 import archive, { shares } from './routes/archive.ts'
 
@@ -43,6 +47,7 @@ export async function buildApp(): Promise<App> {
   setCors(allowed)
   await app.register(cors, { origin: (o, cb) => cb(null, !o || allowed(o)), exposedHeaders: ['X-Draft-Revision', 'Content-Disposition', 'Retry-After'], methods: ['GET', 'POST', 'PUT', 'DELETE'], maxAge: 600 })
   await app.register(rateLimit, { max: 1200, timeWindow: '1 minute', allowList: req => req.url.startsWith('/api/v1/agent/'), errorResponseBuilder: () => new ApiError(429, 'rate_limited', 'Too many requests') })
+  await app.register(websocket, { options: { maxPayload: 1 << 20 } })
   await app.register(multipart, { limits: { fileSize: 100 << 20, files: 1 } })
   await app.register(swagger, { openapi: { info: { title: 'ORCA STREAM API', version: '1' }, components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } }, security: [{ bearer: [] }] }, transform: jsonSchemaTransform })
   app.addContentTypeParser(['text/xml', 'application/xml'], { parseAs: 'string' }, (_r, b, done) => done(null, b))
@@ -62,15 +67,12 @@ export async function buildApp(): Promise<App> {
     return rep.code(500).send({ error: { code: 'internal_error', message: 'Internal error' } })
   })
 
-  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive, programme, content, network, business, ads, automation, security, operations]) await api.register(r) }, { prefix: '/api/v1' })
+  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive, programme, content, network, business, ads, automation, security, operations, intelligence, signal, studio]) await api.register(r) }, { prefix: '/api/v1' })
   await app.register(publicRoutes)
   await app.register(shares)
   await app.register(pages)
-  for (const r of [listen, publicAds, mcp, metrics, statusPages]) await app.register(r)
+  for (const r of [listen, publicAds, mcp, metrics, statusPages, codecPages]) await app.register(r)
   app.get('/api/v1/openapi.json', { config: { perm: 'any' }, schema: { hide: true } }, async () => app.swagger())
-  // Modules of later versions: the interface shows "coming soon".
-  for (const p of ['intelligence', 'signal-dna', 'digital-twin', 'observatory'])
-    app.all(`/api/v1/${p}`, { config: { perm: 'any' }, schema: { hide: true } }, () => { throw new ApiError(501, 'not_available', 'This module comes in a later version') })
   await app.ready()
   useApp(app)
   await loadBrandOrigins()

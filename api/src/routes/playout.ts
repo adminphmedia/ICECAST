@@ -19,7 +19,7 @@ const link = (l: Row) => ({
 })
 
 /** What the program needs to send its sound here. */
-async function encoderOf(l: Row, standby = false) {
+export async function encoderOf(l: Row, standby = false) {
   const s = l.source_id && await one("select s.*, n.id node_id, n.public_host from sources s join stations t on t.id=s.station_id join nodes n on n.id=case when $2 then (t.network->>'standbyNodeId')::uuid else t.node_id end where s.id=$1 and s.data->>'kind'='push'", [l.source_id, standby])
   const inst = s && await one('select active from instances where node_id=$1 order by created_at,id limit 1', [s.node_id])
   if (!s || !inst || !s.password_enc) return null

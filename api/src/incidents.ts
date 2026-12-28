@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { q, one, type Row } from './db.ts'
-import { bus, nodeReport, probeReports, stationReport } from './live.ts'
+import { bus, nodeReport, probeReports, stationReport, different } from './live.ts'
 import { isActive, monitoringSettings, recordingDefaults, stationRules, type MonitoringSettings } from './compile.ts'
 import { mergeRules, PROBLEMS, type ProblemType, type Rule, type Severity } from './monitoring.ts'
 import { causeText, RANK, title, type Lang } from './texts.ts'
@@ -115,6 +115,8 @@ async function look(general: MonitoringSettings): Promise<{ found: Found[]; froz
       if (first) here('unreachable', { at: Date.parse(first.failingSince ?? first.checkedAt), detail: { step: first.step, error: first.error, url: first.url } })
       const ends = probes.map(p => p.certificateNotAfter).filter(x => x !== null).sort()[0], days = ends ? (Date.parse(ends) - Date.now()) / 86400e3 : Infinity
       if (days < own.certificate.threshold!) here('certificate', { value: Math.floor(days), detail: { notAfter: ends } })
+      const other = different.get(st.id)
+      if (other) here('different-content', { at: other.since, detail: { places: other.places } })
       const rec = { ...recordingDefaults, ...st.recording }
       if (rec.enabled && rec.points.includes('output') && r && !r.recorders?.some(x => x.point === 'output' && x.running)) here('recording')
     }

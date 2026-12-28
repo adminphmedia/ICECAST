@@ -700,11 +700,15 @@
   "docSlug": "reklama"
  },
  "intelligence": {
-  "title": "Inteligence",
-  "what": "Rozbory a doporučení z dat stanic.",
-  "how": "Tento modul připravujeme. Doporučení budou jen číst data a do vysílání sama nezasáhnou.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "Přepisy a AI",
+  "what": "Hledání v tom, co ve vysílání zaznělo, a shrnutí pořadů.",
+  "how": "Nahrávka se pošle službě, kterou zadáš, a vrátí se jako text s časem. Vše, co napíše AI, čeká na schválení.",
+  "steps": [
+   "Zadej služby AI v Nastavení.",
+   "Zapni u stanice nahrávání.",
+   "Zapni přepisy a vyber pořady."
+  ],
+  "docSlug": "prepisy-a-ai"
  },
  "autodj": {
   "title": "AutoDJ",
@@ -719,11 +723,15 @@
   "docSlug": "autodj"
  },
  "dab": {
-  "title": "DAB+ vysílání",
-  "what": "Napojení na systém digitálního rozhlasu.",
-  "how": "Tento modul připravujeme. Bude oddělené, takže výpadek internetového vysílání DAB+ neovlivní.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "DAB+",
+  "what": "Stav multiplexů, služeb a vysílačů.",
+  "how": "Jen se čte z tvého systému. DAB+ na tomto serveru nezávisí.",
+  "steps": [
+   "Zadej adresu a klíč v Nastavení.",
+   "Stiskni Vyzkoušet.",
+   "Doplň u stanic označení služby."
+  ],
+  "docSlug": "dab"
  },
  "failover": {
   "title": "Servery a převzetí",
@@ -740,17 +748,25 @@
  },
  "digital-twin": {
   "title": "Digital Twin",
-  "what": "Mapa celé vysílací cesty.",
-  "how": "Tento modul připravujeme. Stav stanic a serverů zatím ukazuje dashboard.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Co by se stalo při výpadku serveru, zdroje nebo výstupu.",
+  "how": "Výpočet podle nastavení a současného stavu. Nic se doopravdy nevypne.",
+  "steps": [
+   "Označ, co má vypadnout.",
+   "Podívej se, které stanice přestanou hrát.",
+   "Doplň zálohu u slabých míst."
+  ],
+  "docSlug": "simulace-a-vyhled"
  },
  "observatory": {
-  "title": "Radio Observatory",
-  "what": "Porovnání rádií na trhu.",
-  "how": "Tento modul připravujeme. Jednotlivý cizí stream už zkontroluješ ve Stream Inspectoru.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "Sledování cizích streamů",
+  "what": "Dostupnost a změny streamů jiných rádií.",
+  "how": "Server je v intervalu krátce poslechne. Novou adresu jen navrhne.",
+  "steps": [
+   "Vlož seznam M3U, PLS nebo CSV.",
+   "Nastav interval.",
+   "Potvrď navržené adresy."
+  ],
+  "docSlug": "cizi-streamy"
  },
  "quality": {
   "title": "Kvalita vysílání",
@@ -1018,5 +1034,124 @@
    "Porovnej formáty a země"
   ],
   "docSlug": "provoz"
+ },
+ "ai-settings": {
+  "title": "Služby AI",
+  "what": "Adresy, klíče a denní limity cizích služeb.",
+  "how": "Dokud službu nezadáš, nic se nikam neposílá. Po dosažení limitu server do půlnoci přestane posílat.",
+  "steps": [
+   "Zadej adresu a klíč.",
+   "Nastav denní limit.",
+   "Stiskni Vyzkoušet."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "watches": {
+  "title": "Sledovaná slova",
+  "what": "Zpráva, když ve vysílání zazní zvolené slovo.",
+  "how": "Hledá se v přepisech. Upozornění přijde po zpracování úseku nahrávky, ne okamžitě.",
+  "steps": [
+   "Zadej slova nebo věty.",
+   "Vyber stanice.",
+   "Vyber, kam poslat zprávu."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "insights": {
+  "title": "Návrhy AI",
+  "what": "Shrnutí, kapitoly a odpovědi, které čekají na schválení.",
+  "how": "U každého bodu je místo v nahrávce. Bez schválení se nic nikam nedostane.",
+  "steps": [
+   "Otevři návrh a poslechni si zdroj.",
+   "Uprav text.",
+   "Schval, nebo zamítni."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "knowledge": {
+  "title": "Známá řešení",
+  "what": "Co pomohlo při minulých poruchách.",
+  "how": "Schválený článek se nabídne u každého podobného incidentu.",
+  "steps": [
+   "Zavři incident a doplň, co pomohlo.",
+   "Ulož ho jako článek.",
+   "Zkontroluj a schval."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "voices": {
+  "title": "Umělý hlas",
+  "what": "Hlášení vytvořené z textu.",
+  "how": "Zvuk vyrobí služba zadaná v Nastavení. Do knihovny jde až po poslechu a schválení.",
+  "steps": [
+   "Napiš text.",
+   "Poslechni si výsledek.",
+   "Schval ho do knihovny."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "signal-dna": {
+  "title": "Porovnání zvuku",
+  "what": "Zda všude hraje totéž a s jakým zpožděním.",
+  "how": "Server najednou poslechne vstup, výstupy a přijímače a porovná otisky. Srovnání zpoždění krátce přeruší vysílání.",
+  "steps": [
+   "Přidej přijímače FM nebo DAB+.",
+   "Stiskni Porovnat teď.",
+   "Zapni pravidelné porovnávání."
+  ],
+  "docSlug": "zvuk-na-vsech-mistech"
+ },
+ "patterns": {
+  "title": "Známé zvuky",
+  "what": "Kdy zazněla reklama, znělka nebo skladba.",
+  "how": "Server porovnává otisky nahrávky se vzory. Nahrávání a otisky musí být zapnuté.",
+  "steps": [
+   "Nahraj zvuk nebo ho vyber z nahrávky.",
+   "Zkontroluj nalezená místa."
+  ],
+  "docSlug": "zvuk-na-vsech-mistech"
+ },
+ "codec-test": {
+  "title": "Zkouška formátů",
+  "what": "Který formát a bitrate posluchačům stačí.",
+  "how": "Posluchači hodnotí ukázky, aniž vědí, která je která.",
+  "steps": [
+   "Vyber skladbu a formáty.",
+   "Pošli odkaz posluchačům.",
+   "Porovnej známky a jejich nejistotu."
+  ],
+  "docSlug": "zvuk-na-vsech-mistech"
+ },
+ "warnings": {
+  "title": "Varování",
+  "what": "Co ještě funguje, ale zhoršuje se.",
+  "how": "Vychází z vývoje posledních dnů, například z plnění disku nebo četnosti odpojení.",
+  "steps": [
+   "Projdi varování od nejzávažnějšího.",
+   "Otevři příslušnou stránku a příčinu odstraň."
+  ],
+  "docSlug": "simulace-a-vyhled"
+ },
+ "web-studio": {
+  "title": "Webové studio",
+  "what": "Živé vysílání přímo z prohlížeče.",
+  "how": "Zvuk jde na vybraný zdroj stanice. Zda se dostane do vysílání, určuje jeho priorita.",
+  "steps": [
+   "Vyber zdroj a povol mikrofon.",
+   "Nastav hlasitost.",
+   "Stiskni Vysílat a počkej na Ve vysílání."
+  ],
+  "docSlug": "studio"
+ },
+ "studio-agents": {
+  "title": "Program do studia",
+  "what": "ORCA Encoder na počítači ve studiu.",
+  "how": "Vysílá sám podle nastavení odsud, i když administrace neběží.",
+  "steps": [
+   "Přidej počítač a stáhni program.",
+   "Spusť zobrazený příkaz s kódem.",
+   "Vyber vstup a formát."
+  ],
+  "docSlug": "studio"
  }
 }

@@ -2,7 +2,7 @@ export const codecLabel = (codec: string, kbps: number | null) => `${{ mp3: 'MP3
 
 type Data = { slug: string; name: string; description: string | null; logoUrl: string | null; color: string | null; nowPlaying: { artist: string | null; title: string; artworkUrl: string | null } | null; streams: { url: string; type: string; codec: string | null; label: string }[]; css: string; installable: boolean; chromecast: boolean; embed: boolean; more: boolean; ads: boolean; lang: 'cs' | 'en' }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
-const T = { cs: { ad: 'Reklama', play: 'Přehrát', stop: 'Zastavit', volume: 'Hlasitost', quality: 'Kvalita', connecting: 'Připojuji…', error: 'Vysílání teď není dostupné. Zkouším to znovu.', open: 'Otevřít v přehrávači', more: 'Program a další', live: 'Živě', back: 'Zpět o 30 s', cast: 'Přehrát na televizi nebo reproduktoru' }, en: { ad: 'Advertisement', play: 'Play', stop: 'Stop', volume: 'Volume', quality: 'Quality', connecting: 'Connecting…', error: 'The broadcast is not available right now. Trying again.', open: 'Open in a player', more: 'Programme and more', live: 'Live', back: 'Back 30 s', cast: 'Play on a TV or speaker' } }
+const T = { cs: { ad: 'Reklama', play: 'Přehrát', stop: 'Zastavit', volume: 'Hlasitost', quality: 'Kvalita', connecting: 'Připojuji…', error: 'Vysílání teď není dostupné. Zkouším to znovu.', open: 'Otevřít v přehrávači', more: 'Program a další', live: 'Živě', back: 'Zpět o 30 s', begin: 'Od začátku pořadu', air: 'AirPlay', cast: 'Přehrát na televizi nebo reproduktoru' }, en: { ad: 'Advertisement', play: 'Play', stop: 'Stop', volume: 'Volume', quality: 'Quality', connecting: 'Connecting…', error: 'The broadcast is not available right now. Trying again.', open: 'Open in a player', more: 'Programme and more', live: 'Live', back: 'Back 30 s', begin: 'From the start of the programme', air: 'AirPlay', cast: 'Play on a TV or speaker' } }
 
 /** Text colour that stays readable on the station's own colour. */
 export function onColor(hex: string): string {
@@ -30,8 +30,8 @@ ${d.embed ? 'body{padding:0;background:none}main{max-width:none}' : ''}${d.css.r
 </style>${d.installable && !d.embed ? `<link rel="manifest" href="/player/${d.slug}/manifest.webmanifest"><meta name="theme-color" content="${color}">` : ''}</head><body><main id="box" class="${d.logoUrl ? '' : 'nologo'}"><img id="art"${d.logoUrl ? ` src="${esc(d.logoUrl)}"` : ' hidden'} alt="">
 <div><h1>${esc(d.name)}</h1><p id="now" aria-live="polite"></p></div>
 <div class="row"><button id="play" aria-label="${t.play}"></button><input id="vol" type="range" min="0" max="1" step="0.02" aria-label="${t.volume}">${d.streams.length > 1 ? `<select id="q" aria-label="${t.quality}">${d.streams.map((s, i) => `<option value="${i}">${esc(s.label)}</option>`).join('')}</select>` : ''}</div>
-<div class="row" id="shift" hidden><button class="t" id="back">${t.back}</button><input id="seek" type="range" min="0" max="100" step="1" aria-label="${t.back}"><button class="t" id="live">${t.live}</button></div>
-<div class="row" style="margin-top:4px"><a href="/api/v1/public/stations/${d.slug}.m3u">${t.open}</a>${d.more ? `<a href="/player/${d.slug}/schedule"${d.embed ? ' target="_blank"' : ''}>${t.more}</a>` : ''}${d.chromecast ? `<button class="t" id="cast" hidden>${t.cast}</button>` : ''}</div></main>
+<div class="row" id="shift" hidden><button class="t" id="back">${t.back}</button><button class="t" id="begin" hidden>${t.begin}</button><input id="seek" type="range" min="0" max="100" step="1" aria-label="${t.back}"><button class="t" id="live">${t.live}</button></div>
+<div class="row" style="margin-top:4px"><a href="/api/v1/public/stations/${d.slug}.m3u">${t.open}</a>${d.more ? `<a href="/player/${d.slug}/schedule"${d.embed ? ' target="_blank"' : ''}>${t.more}</a>` : ''}${d.chromecast ? `<button class="t" id="cast" hidden>${t.cast}</button>` : ''}<button class="t" id="air" hidden>${t.air}</button></div></main>
 <script>
 const D=${data},$=i=>document.getElementById(i),audio=new Audio(),btn=$('play'),now=$('now'),q=$('q');audio.preload='none';
 const icon=on=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+(on?'M6 6h12v12H6z':'M7 4l14 8-14 8z')+'"/></svg>';
@@ -58,7 +58,11 @@ function start(){if(!D.streams.length)return;want=true;msg=D.t.connecting;show()
  audio.src=isHls(s)?u:u+(u.includes('?')?'&':'?')+'t='+Date.now();go()}
 function drop(){if(hls){hls.destroy();hls=null}}
 const span=()=>audio.seekable.length?[audio.seekable.start(0),audio.seekable.end(audio.seekable.length-1)]:null;
-audio.ontimeupdate=()=>{const r=span();if(!r||$('shift').hidden||document.activeElement===$('seek'))return;$('seek').max=Math.round(r[1]-r[0]);$('seek').value=Math.round(audio.currentTime-r[0])};
+audio.ontimeupdate=()=>{const r=span();if(!r||$('shift').hidden||document.activeElement===$('seek'))return;$('seek').max=Math.round(r[1]-r[0]);$('seek').value=Math.round(audio.currentTime-r[0]);programme();$('begin').hidden=!began||(Date.now()-began)/1000>r[1]-r[0]};
+// The programme on air can be heard from its start as long as the stream still keeps that part.
+let began=0,asked=0;function programme(){if(Date.now()-asked<6e4)return;asked=Date.now();fetch('/api/v1/public/stations/'+D.slug+'/schedule').then(r=>r.json()).then(l=>{const n=Date.now(),i=l.flatMap(x=>x.items).find(i=>Date.parse(i.start)<=n&&Date.parse(i.end)>n);began=i?Date.parse(i.start):0}).catch(()=>{})}
+$('begin').onclick=()=>{const r=span();if(r&&began)audio.currentTime=Math.max(r[0],r[1]-(Date.now()-began)/1000)};
+if(window.WebKitPlaybackTargetAvailabilityEvent){audio.addEventListener('webkitplaybacktargetavailabilitychanged',e=>{$('air').hidden=e.availability!=='available'});$('air').onclick=()=>audio.webkitShowPlaybackTargetPicker()}
 $('seek').onchange=e=>{const r=span();if(r)audio.currentTime=r[0]+Number(e.target.value);e.target.blur()};$('back').onclick=()=>{const r=span();if(r)audio.currentTime=Math.max(r[0],audio.currentTime-30)};$('live').onclick=()=>{const r=span();if(r)audio.currentTime=hls&&hls.liveSyncPosition||r[1]-6};
 function stop(){xpEnd(false);want=false;if(ad){ad=null;audio.volume=Number($('vol').value)}drop();clearTimeout(timer);msg='';audio.removeAttribute('src');audio.load();show()}
 function retry(){if(!want)return;if(xp){if(xp.startMs===null)xpEnd(true);else if(!xp.since){xp.since=performance.now();xp.stalls++}}msg=D.t.error;show();clearTimeout(timer);timer=setTimeout(start,wait);wait=Math.min(wait*2,30000)}

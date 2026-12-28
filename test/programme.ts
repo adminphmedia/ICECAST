@@ -69,7 +69,7 @@ await api('PUT', `${S}/programmes/${pr.id}/days/${date}`, { cancelled: true }); 
 await until('a cancelled programme gives way', 60_000, async () => ['Anna', 'Bára'].includes((await api('GET', `${S}/now-playing`))?.artist))
 const now = local(0), soon = local(-3600e3), dj = await api('POST', `${S}/djs`, { name: 'Petr Hlas', windows: [{ days: [1, 2, 3, 4, 5, 6, 7], from: soon[1], to: soon[1] === now[1] ? '23:59' : now[1] }] })
 await applied(); let stop = studio('st-d', 1000, enc(dj)); await sleep(12_000)
-check('a presenter outside the agreed time does not get on air', (await api('GET', S)).live.activeSourceId === auto.id)
+check('a presenter outside the agreed time does not get on air', (await api('GET', S)).live.activeSourceId === auto.id, { active: (await api('GET', S)).live, auto: auto.id, dj: dj.id })
 await api('PUT', `${S}/djs/${dj.id}`, { name: 'Petr Hlas', windows: [] })
 await until('a presenter without limits goes on air at once', 25_000, async () => (await api('GET', S)).live.activeSourceId === dj.id)
 stop(); await until('AutoDJ returns after the presenter', 25_000, async () => (await api('GET', S)).live.activeSourceId === auto.id)
@@ -98,6 +98,9 @@ const tm = await api('POST', `${S}/metadata/test`, { input, normalise: { bracket
 await api('PUT', `${S}/metadata/settings`, { inputs: [input, { id: 'stream', type: 'icy' }], normalise: { brackets: true, caps: true } })
 await until('title from another system wins', 20_000, async () => (await api('GET', `${S}/now-playing`))?.title === 'Titul')
 await until('and gets into the stream', 15_000, async () => (await api('GET', `${S}/overview`)).live.some((m: any) => `${m.artist} - ${m.title}`.includes('Host Systém') && m.title.includes('Titul')))
+{ const songs = new Set<string>(), into = async () => (await api('GET', `${S}/overview`)).live.some((m: any) => m.title.includes('Titul')); let kept = 0, seen = 0
+  for (let i = 0; i < 25; i++) { songs.add((await api('GET', `${S}/queue`)).now?.title ?? ''); seen++; if (await into()) kept++; await sleep(1000) }
+  check('it stays there when the AutoDJ changes songs', songs.size > 1 && await until('title is back', 8_000, into) && kept > seen * 0.6, { songs: [...songs], kept, seen }) }
 check('DAB+ text', (await (await fetch(`${API}/api/v1/public/stations/${st.slug}/dls.txt`)).text()).includes('Host Systém - Titul'))
 await api('PUT', `${S}/metadata/settings`, { inputs: [{ id: 'stream', type: 'icy' }] })
 

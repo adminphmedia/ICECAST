@@ -1,5 +1,16 @@
 # Co je nového
 
+## 0.5.0
+- **Přepisy a AI:** co zaznělo, se dá hledat; sledovaná slova, shrnutí pořadů, otázky k archivu s odkazy na nahrávku, vysvětlení poruch, znalostní báze, doporučení pro hudbu a umělý hlas. Vše čeká na schválení a potřebuje klíč ke službě.
+- **Porovnání zvuku:** zda vstup, výstupy, FM a DAB+ hrají totéž a s jakým zpožděním, včetně srovnání zpoždění. Hledání reklam, znělek a skladeb podle zvuku.
+- **Zkouška formátů:** posluchači hodnotí ukázky, aniž vědí, která je která.
+- **Digital Twin:** co se stane při výpadku serveru nebo zdroje, slabá místa a včasná varování.
+- **Cizí streamy:** dostupnost, změny a návrhy nových adres.
+- **DAB+:** stav multiplexů jen pro čtení, vysílání na něm nezávisí.
+- **Studio:** vysílání přímo z prohlížeče a program ORCA Encoder pro počítač ve studiu s podepsanými aktualizacemi.
+- **Přehrávač:** poslech od začátku pořadu a AirPlay.
+- **Opraveno:** název skladby z cizího systému zůstane ve streamu, i když AutoDJ začne další skladbu.
+
 ## 0.4.0
 - **Více serverů:** jedna adresa pro posluchače vybere funkční server, záložní server převezme stanici po výpadku, server jde před údržbou vyprázdnit.
 - **Zákazníci a fakturace:** tarify podle spotřeby, koncepty a faktury (PDF s QR platbou, ISDOC), partneři s vlastní značkou, požadavky, náklady a marže.

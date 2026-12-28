@@ -15,6 +15,7 @@ Podrobně / in detail: [česky](docs/cs/02-instalace.md), [English](docs/en/02-i
 | `api/` | API a databáze / API and database (Node.js 22, Fastify, PostgreSQL) |
 | `node/` | vysílání / broadcasting: Icecast 2.5, Liquidsoap, FFmpeg, agent |
 | `node/icecast-patches/` | opravy Icecastu 2.5.0 / fixes for Icecast 2.5.0 (GPL-2.0, like Icecast) |
+| `encoder/` | program pro počítač ve studiu / program for a studio computer (Node.js 22, FFmpeg) |
 | `docs/` | dokumentace a nápovědy CZ a EN / documentation and help texts |
 | `deploy/Caddyfile` | HTTPS a rozdělení provozu / HTTPS and routing |
 | `test/` | testy proti běžícímu serveru / end-to-end tests |

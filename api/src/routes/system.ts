@@ -21,8 +21,8 @@ import type { IcecastConfig } from '../icecast.ts'
 
 const SYS = { config: { perm: 'system:write' as const } }
 const touchAll = async () => { for (const n of await q('select id from nodes')) await touchNode(n.id) }
-const LIVE = ['stations', 'instances', 'nodes', 'routing', 'encoders', 'processing', 'media', 'metadata', 'playout', 'inspector', 'statistics', 'players', 'users', 'customers', 'apikeys', 'domains', 'backups', 'logs', 'audit', 'docs', 'monitoring', 'incidents', 'archive', 'quality', 'encoders-monitoring', 'notifications', 'autodj', 'library', 'schedule', 'djs', 'integrations', 'access', 'podcasts', 'public-pages', 'audience', 'music', 'reports', 'automation', 'billing', 'ads', 'failover', 'economics', 'status-page', 'tickets', 'approvals', 'mcp', 'passkeys', 'sso', 'privacy', 'capacity', 'bulk', 'import', 'experience']
-const LATER = ['web-studio', 'intelligence', 'dab', 'digital-twin', 'observatory']
+const LIVE = ['stations', 'instances', 'nodes', 'routing', 'encoders', 'processing', 'media', 'metadata', 'playout', 'inspector', 'statistics', 'players', 'users', 'customers', 'apikeys', 'domains', 'backups', 'logs', 'audit', 'docs', 'monitoring', 'incidents', 'archive', 'quality', 'encoders-monitoring', 'notifications', 'autodj', 'library', 'schedule', 'djs', 'integrations', 'access', 'podcasts', 'public-pages', 'audience', 'music', 'reports', 'automation', 'billing', 'ads', 'failover', 'economics', 'status-page', 'tickets', 'approvals', 'mcp', 'passkeys', 'sso', 'privacy', 'capacity', 'bulk', 'import', 'experience', 'web-studio', 'studio-agents', 'intelligence', 'signal-dna', 'patterns', 'dab', 'digital-twin', 'observatory', 'codec-test']
+const LATER: string[] = []
 
 const VERSION = readFileSync(new URL('../../../VERSION', import.meta.url), 'utf8').trim(), builtAt = statSync(new URL('../../../VERSION', import.meta.url)).mtime.toISOString()
 const newer = (a: string, b: string) => { const [x, y] = [a, b].map(v => v.split('.').map(n => parseInt(n, 10) || 0)); for (let i = 0; i < 3; i++) if ((x![i] ?? 0) !== (y![i] ?? 0)) return (x![i] ?? 0) > (y![i] ?? 0); return false }
@@ -32,7 +32,7 @@ const tickets = new Map<string, { actor: Actor; until: number }>()
 export default async function (app: App) {
   app.get('/system/features', { config: { perm: 'any' } }, async () => ({ features: { ...Object.fromEntries(LATER.map(f => [f, false])), ...Object.fromEntries(LIVE.map(f => [f, true])) } }))
   // The oldest interface that still works with this server, and the version of the contract.
-  app.get('/system/version', { config: { perm: 'any' } }, async () => ({ server: VERSION, api: '2.4', minUi: '1.0.0', builtAt }))
+  app.get('/system/version', { config: { perm: 'any' } }, async () => ({ server: VERSION, api: '2.5', minUi: '1.0.0', builtAt }))
   app.get('/system/update', SYS, async () => {
     const s = await readFile(`${env.stateDir}/update.json`, 'utf8').then(JSON.parse, () => null), latest = s?.latest ?? null
     return { current: VERSION, latest, available: latest !== null && newer(latest, VERSION), checkedAt: s?.checkedAt ?? null, notes: s?.notes ?? null, state: s?.state ?? 'idle', startedAt: s?.startedAt ?? null, finishedAt: s?.finishedAt ?? null, error: s?.error ?? null, affectsBroadcast: s?.affectsBroadcast ?? null, command: `cd ${s?.folder ?? 'orca'} && sudo ./update.sh` }

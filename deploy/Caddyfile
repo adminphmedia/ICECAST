@@ -7,7 +7,7 @@
 }
 
 (orca) {
-	@api path /api/* /player /player/* /share/* /listen/* /status /status/* /mcp /podcasts/* /radiodns/*
+	@api path /api/* /player /player/* /share/* /listen/* /status /status/* /mcp /podcasts/* /radiodns/* /codec-test/*
 	handle @api {
 		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1

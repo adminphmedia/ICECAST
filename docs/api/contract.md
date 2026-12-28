@@ -595,11 +595,118 @@ Kódy kontroly: admin_two_factor, two_factor_required, https, single_admin, admi
 | `POST /import/preview {url}` | `{kind: icecast\|azuracast, stations[], notCarriedOver[]}`; založení pak UI pošle přes `/stations` nebo `/bulk` |
 | `GET /metrics` | Prometheus |
 
-### Etapa 5 (připravuje se)
-Přepisy a hledání v mluveném slově, Signal DNA, Digital Twin, Observatory, webové studio, DAB+.
+## 17b. Etapa 5: přepisy, zvuk na všech místech, simulace, cizí streamy, DAB+, studio [E5]
+Klíče modulů: `intelligence, signal-dna, patterns, codec-test, digital-twin, observatory, dab, web-studio, studio-agents`. Nápovědy navíc: `ai-settings, transcripts → intelligence, watches, insights, knowledge, voices, warnings`. Adresy, které dřív vracely 501, už neexistují; používejte ty níže.
+
+Společné kódy: `ai_not_configured` 409 (odkázat na Nastavení → Služby AI), `ai_limit` 429 (denní limit), `ai_failed` 502, `ai_declined` 502, `no_source` (model neuvedl zdroj, odpověď se nezobrazí), `no_transcript` 409, `node_offline` 502.
+
+### Služby AI (admin)
+| Volání | Poznámka |
+|---|---|
+| `GET/PUT /ai/settings` | `{speech:{enabled,url,model,language,minutesPerDay,hasKey}, text:{enabled,provider: anthropic\|openai,url,model,tokensPerDay,hasKey}, voice:{enabled,url,model,voice,charactersPerDay,hasKey}, acoustid:{enabled,hasKey}, usedToday:{speechMinutes,textTokens,voiceCharacters}}`. PUT posílá jen měněné části, místo `hasKey` pole `key` (vynechat = beze změny, `null` = smazat). |
+| `POST /ai/test {service: text\|voice}` | `{ok, ms, answer}` |
+| `GET /ai/usage?from&to` | po dnech `{date, service, model, input, output, calls}`; řeč v sekundách, text v tokenech, hlas ve znacích |
+
+### Přepisy (čtení `archive:read`, změny `archive:write`)
+| Volání | Poznámka |
+|---|---|
+| `GET/PUT /stations/{id}/intelligence` | `{transcribe:{enabled, point: output\|input, programmeIds: []\|null, summaries}, prints, dna:{enabled, everyMinutes ≥5, receivers[{id?, name, kind: fm\|dab\|web\|other, url, nodeId}]}, recording}`. PUT `stations:write`, bez `recording`. 409, když stanice nenahrává. |
+| `GET /stations/{id}/transcript?from&to` | nejvýš 24 h; `{coverage[{from,to,status: waiting\|working\|done\|failed,error,language}], speech[{from,to}], parts[{id,from,to,text,speaker,editedBy}]}` |
+| `GET …/transcript/export?from&to&format=txt\|srt\|vtt` | soubor |
+| `POST …/transcript/request {from,to,point}` | 202 `{queued}`, přepíše starší nahrávku |
+| `PUT /transcript-parts/{id} {text, speaker?}` | oprava |
+| `GET /speech/search?q&stationId&from&to&exact=1&page` | položky jako `parts` + `stationId, stationName, time` (chvíle slova), `marks[[od,do]]` pro zvýraznění v `text` |
+| `GET/POST /watches`, `PUT/DELETE /watches/{id}` | `{name, enabled, stationIds\|null, phrases[], channelIds[]}`, navíc `mentions` (30 dní), `lastAt` |
+| `GET /mentions?watchId&stationId&from&to&page` | zmínky s časem |
+
+### Návrhy AI
+`insight = {id, stationId, incidentId, episodeId, kind: summary\|news\|episode\|diagnosis\|answer\|music, status: working\|proposed\|approved\|rejected\|failed, title, from, to, data, error, model, createdBy, createdAt, decidedBy, decidedAt}`. Vytvoření vrací 202 ve stavu `working`; dotazujte se po 2 s na `GET /insights/{id}`.
+
+| Volání | `data` |
+|---|---|
+| `GET /insights?stationId&kind&status&page`, `DELETE /insights/{id}` | |
+| `POST /stations/{id}/summaries {from,to,kind: summary\|news}` | `{summary, points[{text, at[]}], topics[], organisations[], places[], chapters[{at,title}], clips[{from,to,title,reason}]}`; `at` je čas v nahrávce |
+| `POST /episodes/{id}/suggestions` | totéž pro podcast |
+| `POST /insights/{id}/approve {title?, summary?, chapters?, clips?: [pořadí]}` | u epizody zapíše popis a kapitoly |
+| `POST /insights/{id}/reject` | |
+| `POST /archive/ask {question, stationId?}` | `{question, answer, sources[{ref: "T123"\|"S1", type: speech\|data, stationId, stationName, time, text}]}`; v `answer` jsou odkazy `[T123]`, udělejte z nich tlačítka na nahrávku |
+| `POST /stations/{id}/music/suggestions {days 7–90}` (`media:write`) | `kind: music`; `{summary, changes[{artist,title,plays,action: more\|less\|rest,reason}]}`; 409 `too_little_data`. Schválení jen zaznamená rozhodnutí, playlisty se nemění. |
+| `GET /incidents/{id}/help` | `{knowledge[], diagnosis: insight\|null}` |
+| `POST /incidents/{id}/diagnosis` | `{explanation, cause, confidence: low\|medium\|high, basis[] (fakta), steps[]}` |
+| `GET/POST /knowledge`, `PUT/DELETE /knowledge/{id}`, `POST /knowledge/from-incident {incidentId, ai}` | `{problem, cause, title, symptoms, solution, status: proposed\|approved}`; schválení: PUT s `approve: true` |
+| `GET/POST /stations/{id}/voices {text}`, `GET …/{voiceId}/audio`, `POST …/{voiceId}/approve`, `DELETE` | umělý hlas; stav `working\|proposed\|approved\|failed` |
+
+Všude, kde je text od AI, uveďte „Vytvořila AI“ a zdroje.
+
+### Porovnání zvuku a známé zvuky
+| Volání | Poznámka |
+|---|---|
+| `POST /stations/{id}/dna/run` | trvá asi 40 s; `{id, time, ok, points[{id, kind: input\|output\|public\|remote\|fm\|dab\|web\|other, name, ok, error, silent, matchPercent, delayMs, different}]}`. Zpoždění proti prvnímu výstupu, vstup mívá zápornou hodnotu. 409 `nothing_to_compare`. |
+| `GET /stations/{id}/dna`, `…/dna/history?page` | poslední (nebo `null`), historie |
+| `GET …/dna/level?targetId`, `POST …/dna/level {targetId?}` | `{measuredAt, targetId, targetName, outputs[{id,name,measuredDelayMs,delaySeconds,newDelaySeconds,possible}]}`; POST vrací navíc `changed`. **Krátce přeruší vysílání.** 409 `not_measured`. |
+| `GET /patterns?stationId&kind`, `DELETE /patterns/{id}` | `{id, stationId, kind: jingle\|spot\|signature\|other, name, seconds, ready, error, hits, lastAt}` |
+| `POST /patterns {stationId, name, kind, from, to, point}` | 4 až 180 s z nahrávky; 400 `too_steady` u ticha a tónu |
+| `POST /patterns/upload?stationId&name&kind` | multipart `file` |
+| `GET /stations/{id}/pattern-hits?patternId&kind&from&to&page` | `{patternId, name, kind, time, seconds, matchPercent}` |
+| `GET /stations/{id}/recognised?from&to&page` | skladby poznané podle zvuku: `{time, artist, title, shown:{artist,title}\|null, state: ok\|different\|missing}` |
+| `POST /stations/{id}/archive/find-sound {from,to,point,stationIds?,days}` | `{items[…, stationId, stationName]}` |
+| `POST /stations/{id}/library/{fileId}/identify` | návrhy názvu podle AcoustID; uložení běžnou úpravou souboru |
+| `GET/POST /codec-tests`, `GET/PUT/DELETE /codec-tests/{id}` | POST `{name, stationId, fileId, fromSeconds, seconds 5–30, variants[{codec: mp3\|aac\|he-aac\|he-aac-v2\|opus\|vorbis, bitrateKbps}]}`; stav `preparing\|ready\|failed`, `url` stránky pro posluchače, `votes`, u varianty `average` a `margin` (95 %). PUT `{open}`. |
+
+Nový druh incidentu: `different-content`. Automatizace (17) má navíc události `mention` a `different-content`, webhooky `mention`, `transcript-done` a `summary-ready`.
+
+### Simulace a výhled
+| Volání | Poznámka |
+|---|---|
+| `GET /twin` | `{nodes[{id, type: node\|instance\|station\|source\|output, name, state: ok\|failed\|unknown, stationId}], links[{from, to, kind: runs\|standby\|distribution\|plays\|receives\|takes-over\|produces\|serves}]}` pro graf |
+| `POST /twin/simulate {off[{type: node\|instance\|source\|output\|station, id}]}` | `{stations[{stationId,name,result: plays\|backup\|stops,reasons[],from,to,listeners,lostListeners,outputs[],recoverySeconds,advice[]}], totals}`. `reasons`: `station-off, output-off, server-off, standby-takes-over, icecast-off, no-source, source-off`. `advice`: `turn-on-automatic-takeover, add-standby-server, studio-needs-second-address, add-backup-source`. |
+| `GET /twin/weak-points` | `[{type,id,name,stations[],listeners}]` |
+| `GET /warnings` | `[{kind: disk-full\|bandwidth-full\|reconnects\|temperature\|noise\|distortion\|audience\|player, severity, stationId, nodeId, name, at, value, usual, estimate}]` |
+| `GET /stations/{id}/audience/unusual?hours` | neobvyklé hodiny |
+| `GET /stations/{id}/music/repertoire?from&to&withStationId` | `{plays, songs, genres[{key,count}], decades[], medianYear, knownYearPercent, comparison}` |
+
+### Cizí streamy (admin, operátor čte)
+| Volání | Poznámka |
+|---|---|
+| `GET/PUT /observatory/settings` | `{everyMinutes 5–1440, nodeIds\|null, directory, allowPrivate}` (`allowPrivate`: dovolit adresy ve vlastní síti, jinak chyba `private_address`) |
+| `GET /observatory?search&group&state=new\|ok\|failed&proposed=1&page` | navíc `counts{total,ok,failed,proposed}`, `groups[]`; položka `{id,name,url,group,enabled,state,error,httpStatus,codec,bitrateKbps,server,streamName,title,firstAudioMs,finalUrl,proposedUrl,checkedAt,okAt}` |
+| `POST /observatory`, `PUT/DELETE /observatory/{id}` | `{name,url,group,enabled}` |
+| `POST /observatory/import {text, group?, dryRun}` | M3U, PLS, CSV; `{found, known, added, items[]}` |
+| `POST /observatory/{id}/check`, `…/accept` | změřit hned; přijmout navrženou adresu |
+| `GET /observatory/changes?observedId&page` | `{time, name, kind: stopped\|back\|moved\|address-changed\|codec\|bitrateKbps\|server\|name\|finalUrl, before, after}` |
+
+### DAB+ (jen čtení)
+`GET /dab` → `{enabled, connected, error, knownAt, stale, updatedAt, multiplexes[{id,name,ensembleId,channel,frequencyMhz,state,capacityCu,usedCu,services[{…,station}]}], encoders[], transmitters[], edi[]}`. Při výpadku zůstává poslední stav s `knownAt`. `GET/PUT /dab/settings {enabled,url,key?,everySeconds}` (GET vrací i `schema`, očekávaný tvar), `POST /dab/test`. **Tvar je náš předpoklad**, dokud neznáme rozhraní systému.
+
+### Webové studio
+1. `POST /stations/{id}/studio/ticket {sourceId}` (`routing:switch`) nebo pro moderátora bez účtu `POST /studio/sign-in {station (zkratka), username, password}` → `{ticket, url, expiresInSeconds: 60, stationId, stationName, sourceId, sourceName}`. `url` je WebSocket, platí jednou.
+2. Po otevření pošlete `{"type":"start","mime":"audio/webm;codecs=opus"}` a pak binárně kousky z `MediaRecorder` (`start(250)`, 128 kb/s). Firefox může poslat `audio/ogg;codecs=opus`. Safari bez podpory Opus: ukázat, že prohlížeč nejde použít.
+3. Kdykoli `{"type":"meta","artist":…,"title":…}` a `{"type":"stop"}`.
+4. Server posílá `{type:"live"}`, každé 2 s `{type:"state", connected, received, onAir, listeners, seconds, bytes}`, `{type:"error", code, message}` a `{type:"ended", reason: stopped\|stopped_by_admin\|no_sound\|too_slow\|icecast_closed\|disconnected\|unsupported_format\|failed}`. Zavření s kódem 4401 = neplatný lístek.
+
+„Ve vysílání“ svítí jen při `onAir`. `GET /studio/sessions`, `DELETE /studio/sessions/{id}`. Záznam: `POST /stations/{id}/studio/recordings?name&folder` multipart `file` (webm i ogg) → skladba v knihovně.
+
+### Program do studia (čtení `monitoring:read`, změny `stations:write`)
+`agent = {id, stationId, stationName, name, sourceId, sourceName, paired, codeExpiresAt, online, lastSeenAt, config, revision, appliedRevision, version, newestVersion, updateAvailable, computer, platform, sending, sendingSince, restarts, error, levelLeftDb, levelRightDb, onStandbyServer, allowRecording, canRollback}`, `config = {enabled, input:{type: device\|url\|test, format: alsa\|pulse\|dshow\|avfoundation\|null, device, url, frequency}, codec: mp3\|aac\|opus\|flac, bitrateKbps, sampleRate, channels, gainDb}`.
+
+| Volání | Poznámka |
+|---|---|
+| `GET /studio-agents?stationId`, `GET/PUT/DELETE /studio-agents/{id}` | PUT `{name, sourceId, config}` vytvoří novou revizi |
+| `POST /studio-agents {stationId, name, sourceId, config}` | 201 `{code, expiresAt, command, downloadUrl, agent}`; kód jen jednou |
+| `POST /studio-agents/{id}/code` | nový kód, stávající počítač jede dál do nového spárování |
+| `GET …/revisions`, `POST …/revisions/{n}/restore` | |
+| `GET …/commands`, `POST …/commands {kind: restart\|devices\|test-recording\|update\|rollback, seconds?}` | 202, stav `queued\|sent\|done\|failed`; `devices` vrací v `result` seznam `{format, device, name}`; `recordingUrl` ke stažení s přihlášením |
+
+`encoders[].agent` je `true`, když na zdroji běží náš program.
+
+### Co přerušuje vysílání
+`dna/level` (krátce), změna nastavení nebo aktualizace programu do studia (několik sekund, podle zálohy), konec webového studia. Ostatní volání této etapy vysílání neovlivní.
+
+### Co zatím není
+Reklama vkládaná jednotlivým posluchačům, SCTE-35, VoIP, vlastní rozlišení mluvčích (jen pokud ho umí služba), český slovník pro hledání, automatické přidávání serverů.
 
 ## 18. Doplňky podle AzuraCastu
-Hotové části jsou v 15c a 16. Zbývá: passkey, přihlášení za jiného uživatele, webové studio, voice tracking.
+Hotové části jsou v 15c a 16. Webové studio je v 17b, passkey a přihlášení za jiného uživatele v 17.
 
 ## 19. Co přibylo při stavbě (server ho už vrací)
 - **První spuštění**: jednorázový kód vypíše instalace, `POST /setup {token, username, password}`.

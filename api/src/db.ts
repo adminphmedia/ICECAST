@@ -186,6 +186,40 @@ create index on experience (station_id, time);
 create table quality_daily (station_id uuid not null references stations on delete cascade, day date not null, score integer, parts jsonb not null, primary key (station_id, day));
 create table identities (provider text not null, subject text not null, user_id uuid not null references users on delete cascade, created_at timestamptz not null default now(), primary key (provider, subject));
 `,
+  // Speech, fingerprints, streams of others, studio agents.
+  `
+alter table stations add column intelligence jsonb not null default '{}';
+create table transcripts (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, segment_id uuid not null unique, point text not null, from_at timestamptz not null, to_at timestamptz not null, status text not null default 'waiting', attempts integer not null default 0, next_at timestamptz not null default now(), language text, error text, model text, speech_seconds double precision, created_at timestamptz not null default now(), finished_at timestamptz);
+create index on transcripts (station_id, from_at);
+create index on transcripts (next_at) where status='waiting';
+create table transcript_parts (id bigserial primary key, transcript_id uuid not null references transcripts on delete cascade, station_id uuid not null references stations on delete cascade, start_at timestamptz not null, end_at timestamptz not null, text text not null, plain text not null, words jsonb, speaker text, edited_by text);
+create index on transcript_parts (station_id, start_at);
+create index on transcript_parts using gin (to_tsvector('simple', plain));
+create table watches (id uuid primary key default gen_random_uuid(), name text not null, enabled boolean not null default true, station_ids uuid[], phrases text[] not null, channel_ids uuid[] not null default '{}', created_at timestamptz not null default now());
+create table mentions (id bigserial primary key, watch_id uuid not null references watches on delete cascade, station_id uuid not null references stations on delete cascade, part_id bigint references transcript_parts on delete set null, time timestamptz not null, phrase text not null, text text not null, unique (watch_id, part_id, phrase));
+create index on mentions (watch_id, time);
+create table insights (id uuid primary key default gen_random_uuid(), station_id uuid references stations on delete cascade, incident_id uuid references incidents on delete cascade, episode_id uuid references episodes on delete cascade, kind text not null, from_at timestamptz, to_at timestamptz, status text not null default 'working', title text not null default '', data jsonb not null default '{}', error text, model text, created_by text not null, created_at timestamptz not null default now(), decided_by text, decided_at timestamptz);
+create index on insights (station_id, kind, created_at desc);
+create table knowledge (id uuid primary key default gen_random_uuid(), problem text not null, cause text, title text not null, symptoms text not null default '', solution text not null, status text not null default 'proposed', incident_ids uuid[] not null default '{}', created_by text not null, approved_by text, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+create table ai_usage (day date not null, kind text not null, model text not null, input double precision not null default 0, output double precision not null default 0, calls integer not null default 0, primary key (day, kind, model));
+create table prints (segment_id uuid primary key, station_id uuid not null references stations on delete cascade, from_at timestamptz not null, seconds double precision not null, fp bytea not null, floor_db real, crest_db real);
+create index on prints (station_id, from_at);
+create table patterns (id uuid primary key default gen_random_uuid(), station_id uuid references stations on delete cascade, kind text not null, name text not null, file_id uuid unique references media_files on delete cascade, seconds double precision, fp bytea, error text, created_at timestamptz not null default now());
+create table pattern_hits (id bigserial primary key, pattern_id uuid not null references patterns on delete cascade, station_id uuid not null references stations on delete cascade, time timestamptz not null, seconds double precision not null, match real not null, unique (pattern_id, station_id, time));
+create index on pattern_hits (station_id, time);
+create table dna_runs (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, time timestamptz not null default now(), ok boolean not null, results jsonb not null);
+create index on dna_runs (station_id, time desc);
+create table observed (id uuid primary key default gen_random_uuid(), name text not null, url text not null unique, group_name text not null default '', enabled boolean not null default true, state text not null default 'new', failures integer not null default 0, data jsonb not null default '{}', proposed_url text, checked_at timestamptz, ok_at timestamptz, next_at timestamptz not null default now(), created_at timestamptz not null default now());
+create index on observed (next_at) where enabled;
+create table observed_changes (id bigserial primary key, observed_id uuid not null references observed on delete cascade, time timestamptz not null default now(), kind text not null, before text, after text);
+create index on observed_changes (observed_id, id desc);
+create table codec_tests (id uuid primary key default gen_random_uuid(), name text not null, status text not null default 'preparing', token text not null unique, open boolean not null default true, data jsonb not null, error text, created_at timestamptz not null default now());
+create table codec_votes (id bigserial primary key, test_id uuid not null references codec_tests on delete cascade, visitor text not null, scores jsonb not null, device text, time timestamptz not null default now(), unique (test_id, visitor));
+create table studio_agents (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, source_id uuid references sources on delete set null, name text not null, token_hash text unique, code_hash text unique, code_until timestamptz, config jsonb not null default '{}', revision integer not null default 1, applied_revision integer not null default 0, version text, report jsonb not null default '{}', last_seen_at timestamptz, created_at timestamptz not null default now());
+create table studio_revisions (agent_id uuid not null references studio_agents on delete cascade, revision integer not null, config jsonb not null, username text not null, created_at timestamptz not null default now(), primary key (agent_id, revision));
+create table studio_commands (id uuid primary key default gen_random_uuid(), agent_id uuid not null references studio_agents on delete cascade, kind text not null, args jsonb not null default '{}', status text not null default 'queued', result jsonb, created_by text not null, created_at timestamptz not null default now(), finished_at timestamptz);
+create table voices (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, text text not null, status text not null default 'working', error text, file_id uuid references media_files on delete set null, created_by text not null, decided_by text, created_at timestamptz not null default now(), decided_at timestamptz);
+`,
 ]
 
 export async function migrate(): Promise<void> {

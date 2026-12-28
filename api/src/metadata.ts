@@ -54,15 +54,24 @@ const set = (st: string, id: string, x: Partial<InputState>) => states.set(k(st,
 
 /** What was written into the stream, so that its echo is not taken for a new title. */
 const sent = new Map<string, string>()
+const overwrote = new Map<string, string>()
 const words = (v: Values) => (v.artist ? `${v.artist} - ${v.title}` : v.title!)
 
 /** A title from one input. It is shown only when nothing more important has a fresh one. */
 export async function offer(st: Row, inputId: string, v: Values, at = new Date(), listeners: number | null = null): Promise<void> {
   const m = metadataOf(st), i = m.inputs.findIndex(x => x.id === inputId), input = m.inputs[i]
-  if (!input?.enabled || !v.title || (input.type === 'icy' && sent.get(st.id) === words(v))) return
+  if (!input?.enabled || !v.title) return
+  if (input.type === 'icy' && sent.get(st.id) === words(v)) { overwrote.delete(st.id); return }
   set(st.id, inputId, { at: Date.now(), error: null, value: v })
   if (await playoutLeads(st.id)) return
-  if (m.inputs.slice(0, i).some(x => { const s = inputState(st.id, x.id); return x.enabled && s.at && s.value?.title && (!x.staleAfterMinutes || Date.now() - s.at < x.staleAfterMinutes * 60e3) })) return
+  const winner = m.inputs.slice(0, i).find(x => { const s = inputState(st.id, x.id); return x.enabled && s.at && s.value?.title && (!x.staleAfterMinutes || Date.now() - s.at < x.staleAfterMinutes * 60e3) })
+  if (winner) {
+    // A new song has just written its own title into the stream: put the title of the more important input back.
+    // The same foreign title twice in a row is our own one, changed on the way, and is left alone.
+    const w = input.type === 'icy' && clean(m, inputState(st.id, winner.id).value!)
+    if (w && w.title && overwrote.get(st.id) !== words(v) && nodeOnline(st.node_id)) { overwrote.set(st.id, words(v)); sent.set(st.id, words(w)); await command(st.node_id, 'engine.meta', { stationId: st.id, artist: w.artist ?? '', title: w.title }) }
+    return
+  }
   const out = clean(m, v)
   if (!out) return
   if (m.artworkLookup && !out.artworkUrl) out.artworkUrl = await findArtwork(out).catch(() => null)

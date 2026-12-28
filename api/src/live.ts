@@ -20,6 +20,8 @@ export type DjItem = { id: string; trackId: string; playlistId: string | null; a
 export type NodeReport = { host: HostStat; services: Service[]; instances: InstanceReport[]; stations: StationReport[]; monitors: MonitorReport[]; probes: ProbeReport[]; storage: { error: string | null; waiting: number; totalBytes: number | null; freeBytes: number | null } }
 
 export const live = new Map<string, NodeReport & { at: number }>()
+/** Places where a different programme was heard than on the station itself. Filled by the comparison of fingerprints. */
+export const different = new Map<string, { since: number; places: string[] }>()
 export const bus = new EventEmitter()
 bus.setMaxListeners(0)
 

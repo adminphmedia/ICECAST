@@ -700,11 +700,15 @@
   "docSlug": "reklama"
  },
  "intelligence": {
-  "title": "Intelligence",
-  "what": "Analyses and recommendations from station data.",
-  "how": "This module is coming soon. Recommendations will only read data and will not touch the broadcast by themselves.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "Transcripts and AI",
+  "what": "Searching what was said on air, and summaries of programmes.",
+  "how": "The recording goes to the service you enter and returns as text with times. Everything AI writes waits for approval.",
+  "steps": [
+   "Enter the AI services in Settings.",
+   "Switch on recording of the station.",
+   "Switch on transcripts and choose programmes."
+  ],
+  "docSlug": "prepisy-a-ai"
  },
  "autodj": {
   "title": "AutoDJ",
@@ -719,11 +723,15 @@
   "docSlug": "autodj"
  },
  "dab": {
-  "title": "DAB+ broadcast",
-  "what": "A connection to the digital radio system.",
-  "how": "This module is coming soon. It will be kept separate, so a failure of internet broadcasting will not affect DAB+.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "DAB+",
+  "what": "State of multiplexes, services and transmitters.",
+  "how": "Only read from your system. DAB+ does not depend on this server.",
+  "steps": [
+   "Enter the address and key in Settings.",
+   "Press Try.",
+   "Fill in the service of each station."
+  ],
+  "docSlug": "dab"
  },
  "failover": {
   "title": "Servers and takeover",
@@ -740,17 +748,25 @@
  },
  "digital-twin": {
   "title": "Digital Twin",
-  "what": "A map of the whole broadcast path.",
-  "how": "This module is coming soon. For now the dashboard shows the state of stations and servers.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "What would happen if a server, source or output failed.",
+  "how": "A calculation from the settings and the present state. Nothing is really switched off.",
+  "steps": [
+   "Mark what should fail.",
+   "See which stations stop playing.",
+   "Add a backup to the weak points."
+  ],
+  "docSlug": "simulace-a-vyhled"
  },
  "observatory": {
-  "title": "Radio Observatory",
-  "what": "Comparing radios on the market.",
-  "how": "This module is coming soon. You can already check a single stream in the Stream Inspector.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "Watching streams of others",
+  "what": "Availability and changes of the streams of other stations.",
+  "how": "The server listens to them briefly at an interval. A new address is only proposed.",
+  "steps": [
+   "Paste a list in M3U, PLS or CSV.",
+   "Set the interval.",
+   "Confirm the proposed addresses."
+  ],
+  "docSlug": "cizi-streamy"
  },
  "quality": {
   "title": "Broadcast quality",
@@ -1018,5 +1034,124 @@
    "Compare formats and countries"
   ],
   "docSlug": "provoz"
+ },
+ "ai-settings": {
+  "title": "AI services",
+  "what": "Addresses, keys and daily limits of outside services.",
+  "how": "Nothing is sent anywhere until you enter a service. After the limit is reached the server stops sending until midnight.",
+  "steps": [
+   "Enter the address and key.",
+   "Set the daily limit.",
+   "Press Try."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "watches": {
+  "title": "Watched words",
+  "what": "A message when a chosen word is said on air.",
+  "how": "Transcripts are searched. The message comes after the part of the recording is processed, not at once.",
+  "steps": [
+   "Enter words or phrases.",
+   "Choose stations.",
+   "Choose where to send the message."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "insights": {
+  "title": "AI proposals",
+  "what": "Summaries, chapters and answers waiting for approval.",
+  "how": "Every point has its place in the recording. Nothing gets anywhere without approval.",
+  "steps": [
+   "Open the proposal and listen to the source.",
+   "Correct the text.",
+   "Approve or reject."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "knowledge": {
+  "title": "Known solutions",
+  "what": "What helped with past faults.",
+  "how": "An approved article is offered in every similar incident.",
+  "steps": [
+   "Close the incident and add what helped.",
+   "Save it as an article.",
+   "Check and approve."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "voices": {
+  "title": "Synthetic voice",
+  "what": "An announcement made from text.",
+  "how": "The sound comes from the service entered in Settings. It gets into the library only after you listen and approve.",
+  "steps": [
+   "Write the text.",
+   "Listen to the result.",
+   "Approve it for the library."
+  ],
+  "docSlug": "prepisy-a-ai"
+ },
+ "signal-dna": {
+  "title": "Sound comparison",
+  "what": "Whether the same plays everywhere and with what delay.",
+  "how": "The server listens to the input, outputs and receivers at once and compares fingerprints. Levelling delays briefly interrupts the broadcast.",
+  "steps": [
+   "Add FM or DAB+ receivers.",
+   "Press Compare now.",
+   "Switch on regular comparison."
+  ],
+  "docSlug": "zvuk-na-vsech-mistech"
+ },
+ "patterns": {
+  "title": "Known sounds",
+  "what": "When a spot, jingle or song was played.",
+  "how": "The server compares fingerprints of the recording with patterns. Recording and fingerprints must be on.",
+  "steps": [
+   "Upload a sound or choose it from the recording.",
+   "Check the places found."
+  ],
+  "docSlug": "zvuk-na-vsech-mistech"
+ },
+ "codec-test": {
+  "title": "Test of formats",
+  "what": "Which format and bitrate is enough for listeners.",
+  "how": "Listeners rate samples without knowing which is which.",
+  "steps": [
+   "Choose a song and formats.",
+   "Send the link to listeners.",
+   "Compare the marks and their uncertainty."
+  ],
+  "docSlug": "zvuk-na-vsech-mistech"
+ },
+ "warnings": {
+  "title": "Warnings",
+  "what": "What still works but is getting worse.",
+  "how": "Based on the last days, for example how a disk fills up or how often the studio disconnects.",
+  "steps": [
+   "Go through the warnings from the most serious.",
+   "Open the page concerned and remove the cause."
+  ],
+  "docSlug": "simulace-a-vyhled"
+ },
+ "web-studio": {
+  "title": "Web studio",
+  "what": "Going live straight from a browser.",
+  "how": "The sound goes to the chosen source of the station. Its priority decides whether it gets on air.",
+  "steps": [
+   "Choose the source and allow the microphone.",
+   "Set the volume.",
+   "Press Go live and wait for On air."
+  ],
+  "docSlug": "studio"
+ },
+ "studio-agents": {
+  "title": "Studio program",
+  "what": "ORCA Encoder on a computer in the studio.",
+  "how": "It broadcasts by itself with the settings from here, even when the administration is down.",
+  "steps": [
+   "Add a computer and download the program.",
+   "Run the shown command with the code.",
+   "Choose the input and format."
+  ],
+  "docSlug": "studio"
  }
 }

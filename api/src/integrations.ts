@@ -9,7 +9,7 @@ import { sendMail } from './mail.ts'
 import { stationLive } from './views.ts'
 
 /** What can start a message. */
-export const TRIGGERS = ['song-changed', 'song-changed-live', 'programme-start', 'live-connect', 'live-disconnect', 'station-online', 'station-offline', 'listener-gained', 'listener-lost', 'listener-session', 'incident-opened', 'incident-resolved', 'request', 'episode-published'] as const
+export const TRIGGERS = ['song-changed', 'song-changed-live', 'programme-start', 'live-connect', 'live-disconnect', 'station-online', 'station-offline', 'listener-gained', 'listener-lost', 'listener-session', 'incident-opened', 'incident-resolved', 'request', 'episode-published', 'mention', 'transcript-done', 'summary-ready'] as const
 export type Trigger = typeof TRIGGERS[number]
 export const DEFAULT_TEXT: Partial<Record<Trigger, string>> = { 'song-changed': '{artist} - {title}', 'song-changed-live': '{artist} - {title}', 'programme-start': '{station}: {programme} {url}', 'live-connect': '{station}: {host} {url}', 'live-disconnect': '{station}', 'station-online': '{station} {url}', 'station-offline': '{station}' }
 

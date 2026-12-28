@@ -18,6 +18,11 @@ import { startAutomation, watchRules } from './automation.ts'
 import { tendBilling } from './billing.ts'
 import { tendOperations, tendShield } from './operations.ts'
 import { tendNetwork } from './network.ts'
+import { resetSpeech, tendSpeech } from './speech.ts'
+import { tendDna, tendPrints } from './signal.ts'
+import { tendObservatory } from './observatory.ts'
+import { tendDab } from './dab.ts'
+import { tendStudio } from './routes/studio.ts'
 
 const offline = new Set<string>()
 
@@ -64,6 +69,9 @@ async function hourly(): Promise<void> {
   // Only the network part is kept (first three numbers, or the first 48 bits of IPv6).
   await q(`update listener_sessions set ip=case when ip like '%:%' then regexp_replace(ip,'^((?:[^:]*:){3}).*$','\\1:x') else regexp_replace(ip,'\\.[0-9]+$','.x') end, user_agent=null where started_at < now()-$1::interval and (ip not like '%x' or user_agent is not null)`, [days(s.anonymizeIpAfterDays)])
   await q("update source_connections set ip=null where connected_at < now()-$1::interval and ip is not null", [days(Math.max(30, s.anonymizeIpAfterDays))])
+  // Fingerprints of the broadcast are only good for as long as somebody may look for a sound.
+  for (const [t, at, n] of [['prints', 'from_at', 90], ['pattern_hits', 'time', s.statsRetentionDays], ['dna_runs', 'time', 90], ['observed_changes', 'time', s.statsRetentionDays], ['ai_usage', 'day', 400]] as const) await q(`delete from ${t} where ${at} < now()-$1::interval`, [days(n)])
+  await q("delete from insights where status in ('failed','rejected') and created_at < now()-interval '90 days'")
   await q("delete from sessions where expires_at<now()")
   await q("delete from password_resets where expires_at<now()")
   await q("delete from commands where created_at < now()-interval '7 days'")
@@ -72,7 +80,8 @@ async function hourly(): Promise<void> {
 
 export function startJobs(log: FastifyBaseLogger): () => void {
   const run = (f: () => Promise<void>, ms: number) => { let busy = false; return setInterval(async () => { if (busy) return; busy = true; try { await f() } catch (err) { log.error({ err }, 'job') } finally { busy = false } }, ms) }
-  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000), run(tendNetwork, 10_000), run(tendAds, 60_000), run(watchRules, 5000), run(tendBilling, 3600_000), run(tendOperations, 3600_000), run(tendShield, 20_000)]
+  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(tendSpeech, 10_000), run(tendDna, 10_000), run(tendPrints, 15_000), run(tendObservatory, 10_000), run(tendDab, 5000), run(tendStudio, 60_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000), run(tendNetwork, 10_000), run(tendAds, 60_000), run(watchRules, 5000), run(tendBilling, 3600_000), run(tendOperations, 3600_000), run(tendShield, 20_000)]
+  void resetSpeech().catch(err => log.error({ err }, 'job'))
   startIntegrations()
   startAutomation()
   setTimeout(() => void tendBilling().catch(err => log.error({ err }, 'job')), 20_000).unref()

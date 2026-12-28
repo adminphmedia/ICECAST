@@ -24,6 +24,7 @@ export const TITLES: Record<ProblemType, T> = {
   recording: { cs: '{name}: záznam vysílání má problém', en: '{name}: a problem with recording' },
   disk: { cs: 'Server {name}: dochází místo na disku', en: 'Server {name}: the disk is almost full' },
   certificate: { cs: '{name}: brzy vyprší certifikát HTTPS', en: '{name}: the HTTPS certificate expires soon' },
+  'different-content': { cs: '{name}: některé místo hraje něco jiného', en: '{name}: something else plays at one of the places' },
   deployment: { cs: 'Server {name}: nastavení se nepodařilo použít', en: 'Server {name}: the settings could not be applied' },
   mono: { cs: '{name}: stereo stanice vysílá mono', en: '{name}: a stereo station sounds mono' },
   hum: { cs: '{name}: ve zvuku je brum', en: '{name}: hum in the audio' },

@@ -4,7 +4,7 @@ import { settings } from './auth.ts'
 import { bus, listenersOf, nodeReport } from './live.ts'
 
 /** What can start a rule. Everything is either stored by the platform anyway or looked at every few seconds. */
-export const EVENTS = ['incident-opened', 'incident-resolved', 'source-connect', 'source-disconnect', 'source-switch', 'source-held', 'node-online', 'node-offline', 'service-restart', 'service-failed', 'station-moved', 'plan-limit', 'login-failed', 'listeners-above', 'listeners-below', 'disk-above', 'time'] as const
+export const EVENTS = ['incident-opened', 'incident-resolved', 'source-connect', 'source-disconnect', 'source-switch', 'source-held', 'node-online', 'node-offline', 'service-restart', 'service-failed', 'station-moved', 'plan-limit', 'login-failed', 'listeners-above', 'listeners-below', 'disk-above', 'time', 'mention', 'different-content'] as const
 export type EventName = typeof EVENTS[number]
 export const FIELDS = { stationId: ['is', 'not'], problem: ['is', 'not'], severity: ['is', 'not'], cause: ['is', 'not'], source: ['is', 'not'], listeners: ['above', 'below'], time: ['between'], weekday: ['is', 'not'] } as const
 export type Condition = { field: keyof typeof FIELDS; op: 'is' | 'not' | 'above' | 'below' | 'between'; value: (string | number)[] }

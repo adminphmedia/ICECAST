@@ -11,15 +11,16 @@ import type { InstanceReport, StationReport } from '../../../api/src/live.ts'
 import type { LevelFrame, MonitorReport, ProbeReport } from '../../../api/src/monitoring.ts'
 import type { SyncBody } from '../../../api/src/routes/agent.ts'
 import { engineCommand } from './engine.ts'
+import { compare, decode, ffmpeg, printOf, sound } from './fingerprint.ts'
 import { hostStat } from './host.ts'
 import { Icecast } from './icecast.ts'
-import { inspect } from './inspect.ts'
+import { glance, inspect } from './inspect.ts'
 import { applyRecorders, extract, onSegment, pendingUploads, recorderReports, recorderServices, recordingOn, remoteSpace, remove, restoreUploads, storageError, tendRecorders, tendUploads, testStorage, type Upload, verify } from './archive.ts'
 import type { FromWorker, ToWorker, WorkerTarget } from './monitor.ts'
 import { Dj, type Item } from './dj.ts'
 import { hlsClean, hlsEnded, hlsRequest, hlsStat } from './hls.ts'
 import { Tracker } from './rules.ts'
-import { Service } from './service.ts'
+import { execText, Service } from './service.ts'
 import { analyse, checkScript } from './analyse.ts'
 import { capLog, DATA, log, readJson, readText, sleep, Tail, writeAtomic } from './util.ts'
 
@@ -303,6 +304,11 @@ async function upload(id: string, file: string, query: Record<string, string>): 
   const r = await fetch(`${API}/agent/clips/${id}?${new URLSearchParams(query)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file).size), Authorization: `Bearer ${token}` }, body: createReadStream(file) as any, duplex: 'half', signal: AbortSignal.timeout(1800_000) } as RequestInit)
   if (!r.ok) throw new Error(`API answered ${r.status}`)
 }
+/** Sound that only the API needs, for speech recognition and listening tests. */
+async function uploadAudio(id: string, file: string): Promise<void> {
+  const r = await fetch(`${API}/agent/audio/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file).size), Authorization: `Bearer ${token}` }, body: createReadStream(file) as any, duplex: 'half', signal: AbortSignal.timeout(300_000) } as RequestInit)
+  if (!r.ok) throw new Error(`API answered ${r.status}`)
+}
 async function sendClips(): Promise<void> {
   while (connected && queue.clips.length) {
     const c = queue.clips[0]!
@@ -518,7 +524,40 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   'archive.delete': async a => remove(a.files),
   'archive.verify': async a => verify(a.files),
   'archive.test-storage': async a => testStorage(a.storage),
+  /** The same moment at several places: studio, server, public address, a receiver of FM or DAB+. */
+  'dna.compare': async a => compare(a.points, a.seconds, a.until),
+  /** Fingerprint of a recorded period or of an uploaded file. */
+  'dna.print': async a => {
+    if (a.fileId) { const f = `${DATA}/tmp-${a.fileId}${a.ext}`; try { await download(a.fileId, a.sha256, f); return await printOf(await decode(['-i', f])) } finally { rmSync(f, { force: true }) } }
+    const r = await extract({ ...a, format: 'flac' }); try { return { ...await printOf(await decode(['-i', r.file])), ...(a.sound ? await sound(r.file) : {}) } } finally { rmSync(r.file, { force: true }) }
+  },
+  /** Compressed fingerprint of a whole song for the AcoustID database. */
+  'dna.acoustid': async a => { const f = `${DATA}/tmp-${a.fileId}${a.ext}`; try { await download(a.fileId, a.sha256, f); return { fingerprint: (await ffmpeg(['-t', '120', '-i', f, '-map', '0:a:0', '-f', 'chromaprint', '-fp_format', 'base64', '-'])).toString().trim() } } finally { rmSync(f, { force: true }) } },
+  /** A recorded period in the form that speech recognition wants. */
+  'speech.audio': async a => { const r = await extract({ ...a, format: 'flac' }), o = `${r.file}.mp3`; try { await ffmpeg(['-y', '-i', r.file, '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', '-f', 'mp3', o], undefined, 300_000); await uploadAudio(a.uploadId, o) } finally { rmSync(r.file, { force: true }); rmSync(o, { force: true }) } },
+  /** Short samples in different formats for a blind listening test. All end as the same kind of file, so that nothing gives the format away. */
+  'codec.sample': async a => {
+    const f = `${DATA}/tmp-${a.fileId}${a.ext}`, t = `${DATA}/tmp-${a.uploadId}`
+    try {
+      await download(a.fileId, a.sha256, f)
+      const cut = ['-ss', String(a.from), '-t', String(a.seconds), '-i', f, '-map', '0:a:0', '-ac', '2', '-ar', '48000']
+      if (a.codec === 'original') await ffmpeg(['-y', ...cut, '-c:a', 'flac', '-f', 'flac', `${t}.flac`])
+      else {
+        const wav = await ffmpeg([...cut, '-f', 'wav', '-']), k = `${a.bitrateKbps}k`, enc: Record<string, string[]> = { mp3: ['-c:a', 'libmp3lame', '-b:a', k, '-f', 'mp3'], aac: ['-c:a', 'aac', '-b:a', k, '-f', 'adts'], opus: ['-c:a', 'libopus', '-b:a', k, '-f', 'ogg'], vorbis: ['-c:a', 'libvorbis', '-b:a', k, '-f', 'ogg'] }
+        if (a.codec.startsWith('he-aac')) { writeFileSync(`${t}.wav`, wav); const r = await execText('fdkaac', ['-p', a.codec === 'he-aac' ? '5' : '29', '-b', String(a.bitrateKbps * 1000), '-f', '2', '-S', '-o', `${t}.enc`, `${t}.wav`]); if (r.code !== 0) throw new Error('The sample could not be encoded') }
+        else if (enc[a.codec]) writeFileSync(`${t}.enc`, await ffmpeg(['-i', '-', ...enc[a.codec]!, '-'], wav)); else throw new Error('This format is not used in the test')
+        await ffmpeg(['-y', '-i', `${t}.enc`, '-ac', '2', '-ar', '48000', '-c:a', 'flac', '-f', 'flac', `${t}.flac`])
+      }
+      await uploadAudio(a.uploadId, `${t}.flac`)
+    } finally { for (const x of [f, `${t}.wav`, `${t}.enc`, `${t}.flac`]) rmSync(x, { force: true }) }
+  },
   inspect: a => inspect(a.url, a.allowPrivate === true),
+  /** A quick look at many streams of others: answers, format and title, without decoding the sound. */
+  observe: async a => {
+    const list = [...a.items] as { id: string; url: string }[], out: object[] = []
+    await Promise.all(Array.from({ length: 12 }, async () => { for (let i = list.shift(); i; i = list.shift()) out.push({ id: i.id, ...await glance(i.url, a.allowPrivate === true) }) }))
+    return out
+  },
 }
 async function execute(c: { id: string; kind: string; args: unknown }): Promise<void> {
   try {
