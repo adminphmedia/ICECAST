@@ -73,6 +73,7 @@ if [ "$MODE" = setup ]; then
   esac
   if ! git ls-remote -q "$R" HEAD >/dev/null 2>&1; then
     case "$R" in https://github.com/*) R="$(echo "$R" | sed -E 's#^https://github.com/#git@github.com:#; s#/$##; s#(\.git)?$#.git#')";; esac
+    command -v ssh-keygen >/dev/null || fail "The program ssh is missing: apt install openssh-client"
     [ -f "$W/key" ] || ssh-keygen -q -t ed25519 -N "" -C "orca-administration" -f "$W/key"
     while ! git ls-remote -q "$R" HEAD >/dev/null 2>"$W/git.err"; do
       echo; echo "The repository is private, so this server needs a key for reading it."
