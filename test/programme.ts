@@ -1,6 +1,6 @@
 // AutoDJ, schedule, presenters, announcements, metadata, connections, access, HLS, public pages, reports.
 // The parts have stations of their own and run at the same time: node programme.ts [music] [schedule] [links] [public]
-import { api, API, check, finish, ICE, Listener, runs, setToken, sleep, stopStudio, studio, until } from './lib.ts'
+import { api, API, check, finish, HOOKS, ICE, Listener, runs, setToken, sleep, stopStudio, studio, until } from './lib.ts'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 setToken((await api('POST', '/auth/login', { username: 'admin', password: process.env.ADMIN_PASSWORD ?? 'tajneheslo1' }, { token: '' })).token)
@@ -82,10 +82,10 @@ const t = await setup('Links'); await onAir(t); const { st, S, up, s1, s2, s3, m
 // ---- metadata and connections -------------------------------------------------------------------------------
 const got: { url: string; body: string; sig?: string }[] = []; let fail = 1
 const web = createServer((req, res) => { let b = ''; req.on('data', d => { b += d }); req.on('end', () => { if (req.url === '/now.json') return res.end(JSON.stringify({ on: [{ who: 'HOST SYSTÉM', what: 'Titul (Official Video)' }] })); if (req.url === '/flaky' && fail-- > 0) { res.statusCode = 500; return res.end('x') } got.push({ url: req.url!, body: b, sig: req.headers['x-orca-signature'] as string }); res.end('ok') }) }).listen(9191)
-await api('POST', '/integrations', { name: 'Háček', type: 'webhook', stationId: st.id, triggers: ['song-changed'], config: { url: 'http://127.0.0.1:9191/hook', secret: 'tajne' } })
-const flaky = await api('POST', '/integrations', { name: 'Zlobí', type: 'webhook', stationId: st.id, triggers: ['live-connect', 'live-disconnect'], config: { url: 'http://127.0.0.1:9191/flaky' } })
-await api('POST', '/integrations', { name: 'Adresa', type: 'http', stationId: st.id, triggers: ['song-changed'], config: { url: 'http://127.0.0.1:9191/set?a={artist}&t={title}' } })
-const ti = await api('POST', '/integrations', { name: 'TuneIn', type: 'tunein', stationId: st.id, triggers: ['song-changed'], config: { partnerId: 'p', partnerKey: 'k', stationId: 's1', url: 'http://127.0.0.1:9191/tunein' } }); check('secrets are hidden', ti.config.partnerKey === '********')
+await api('POST', '/integrations', { name: 'Háček', type: 'webhook', stationId: st.id, triggers: ['song-changed'], config: { url: `${HOOKS}:9191/hook`, secret: 'tajne' } })
+const flaky = await api('POST', '/integrations', { name: 'Zlobí', type: 'webhook', stationId: st.id, triggers: ['live-connect', 'live-disconnect'], config: { url: `${HOOKS}:9191/flaky` } })
+await api('POST', '/integrations', { name: 'Adresa', type: 'http', stationId: st.id, triggers: ['song-changed'], config: { url: `${HOOKS}:9191/set?a={artist}&t={title}` } })
+const ti = await api('POST', '/integrations', { name: 'TuneIn', type: 'tunein', stationId: st.id, triggers: ['song-changed'], config: { partnerId: 'p', partnerKey: 'k', stationId: 's1', url: `${HOOKS}:9191/tunein` } }); check('secrets are hidden', ti.config.partnerKey === '********')
 check('test of a connection', (await api('POST', `/integrations/${ti.id}/test`, {})).ok)
 await until('song is sent to the webhook with a signature', 40_000, () => got.some(g => g.url === '/hook' && g.sig?.startsWith('sha256=') && JSON.parse(g.body).fields.artist))
 await until('song is sent as an address', 10_000, () => got.some(g => g.url.startsWith('/set?a=') && !g.url.includes('{')))
@@ -93,7 +93,7 @@ const dj = await api('POST', `${S}/djs`, { name: 'Jana Živá', windows: [] })
 await applied(); const stop = studio('st-e', 1000, enc(dj)); await until('failed delivery is repeated', 60_000, () => got.some(g => g.url === '/flaky')); stop()
 check('history of deliveries', (await api('GET', `/integrations/${flaky.id}/deliveries`)).items.some((d: any) => d.status === 'sent' && d.attempts === 2))
 await until('AutoDJ again', 25_000, async () => (await api('GET', S)).live.activeSourceId === auto.id)
-const input = { id: 'web', type: 'http-json', url: 'http://127.0.0.1:9191/now.json', map: { artist: 'on[0].who', title: 'on[0].what' }, intervalSeconds: 5 }
+const input = { id: 'web', type: 'http-json', url: `${HOOKS}:9191/now.json`, map: { artist: 'on[0].who', title: 'on[0].what' }, intervalSeconds: 5 }
 const tm = await api('POST', `${S}/metadata/test`, { input, normalise: { brackets: true, caps: true } }); check('test of an input', tm.ok && tm.result.artist === 'Host Systém' && tm.result.title === 'Titul', tm)
 await api('PUT', `${S}/metadata/settings`, { inputs: [input, { id: 'stream', type: 'icy' }], normalise: { brackets: true, caps: true } })
 await until('title from another system wins', 20_000, async () => (await api('GET', `${S}/now-playing`))?.title === 'Titul')

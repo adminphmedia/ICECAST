@@ -16,6 +16,8 @@ import { mediaPath } from '../media.ts'
 import { env } from '../env.ts'
 import { metadataOf, offer } from '../metadata.ts'
 import { MIME, storeClip } from '../clips.ts'
+import { artworkUrl } from '../library.ts'
+import { expectTake } from './takes.ts'
 import { endBreak, Feed, insertionOf, setFeed, startBreak, titleBreak } from '../insertion.ts'
 import { voiceEvent } from './voice.ts'
 import { speechPath } from '../speech.ts'
@@ -112,12 +114,13 @@ export default async function (app: App) {
     const up = plugin as App
     up.removeAllContentTypeParsers()
     up.addContentTypeParser('application/octet-stream', (_r, body, done) => done(null, body))
-    up.post('/agent/clips/:id', { ...pub, bodyLimit: 20 * 2 ** 30, schema: { hide: true, params: Id, querystring: z.object({ stationId: z.uuid(), kind: z.enum(['incident', 'clip']), seconds: z.coerce.number().optional(), ext: z.string().default('mp3') }) } }, async (req, rep) => {
+    up.post('/agent/clips/:id', { ...pub, bodyLimit: 20 * 2 ** 30, schema: { hide: true, params: Id, querystring: z.object({ stationId: z.uuid(), kind: z.enum(['incident', 'clip', 'take']), seconds: z.coerce.number().optional(), ext: z.string().default('mp3'), sourceId: z.uuid().optional(), from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }) } }, async (req, rep) => {
       const n = await nodeOf(req), { stationId, kind, ext } = req.query, id = req.params.id
-      if (!(ext in MIME) || !await one('select 1 from stations where id=$1 and node_id=$2', [stationId, n.id]) && kind === 'incident') { (req.body as Readable).resume(); return { ok: false } }
+      if (!(ext in MIME) || !await one('select 1 from stations where id=$1 and node_id=$2', [stationId, n.id]) && kind !== 'clip') { (req.body as Readable).resume(); return { ok: false } }
       if (kind === 'incident') {
         const p = await one('select incident_id, type, started_at from problems where id=$1', [id])
         await q("insert into clips(id,station_id,incident_id,kind,name) values ($1,$2,$3,'incident',$4) on conflict do nothing", [id, stationId, p?.incident_id ?? null, `incident ${p?.type ?? ''} ${p?.started_at?.toISOString().slice(0, 19).replaceAll(':', '-') ?? ''}`])
+      } else if (kind === 'take') { if (!await expectTake(id, req.query)) { (req.body as Readable).resume(); return { ok: false } }
       } else if (!await one("select 1 from clips where id=$1 and status='preparing'", [id])) { (req.body as Readable).resume(); return { ok: false } }
       await storeClip(id, req.body as Readable, ext)
       rep.code(201)
@@ -198,7 +201,7 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       }
       if (by.startsWith('request:')) await q("update song_requests set status='played' where id=$1", [known(by.slice(8))])
       const title = f.meta.title ?? f.name.replace(/\.[^.]+$/, '')
-      const detail = { album: f.meta.album ?? null, year: f.meta.year ?? null, isrc: f.meta.isrc ?? null, durationMs: f.meta.seconds ? Math.round(f.meta.seconds * 1000) : null, fileId: f.id as string, ...(f.meta.hasArtwork ? { artworkUrl: `${env.publicUrl}/api/v1/public/stations/${f.slug}/artwork/${f.id}` } : {}) }
+      const detail = { album: f.meta.album ?? null, year: f.meta.year ?? null, isrc: f.meta.isrc ?? null, durationMs: f.meta.seconds ? Math.round(f.meta.seconds * 1000) : null, fileId: f.id as string, ...(f.meta.hasArtwork ? { artworkUrl: artworkUrl(f.slug, f)! } : {}) }
       playing.set(stationId!, { at: time.getTime(), title, detail })
       // The title may have come a moment earlier than this message.
       const n = nowPlaying.get(stationId!)

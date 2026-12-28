@@ -1,5 +1,14 @@
 # Co je nového
 
+## 0.7.0
+- **Moderátoři:** každý živý vstup se uloží jako samostatná nahrávka bez ostatního vysílání.
+- **AutoDJ:** skupiny playlistů s přesným pořadím, vlastní náběh, doznění a překrytí u každé skladby, přechody podle hlasitosti.
+- **Knihovna:** kontrola duplicit, nezařazených a nečitelných skladeb, sloučení duplicit, vlastní obal skladby.
+- **Podcasty:** nahrání vlastní epizody, plánované zveřejnění, série, číslo a druh epizody.
+- **Webové studio:** skladby z knihovny stanice pod mikrofonem, automatické navazování a ztlumení pod hlasem.
+- **Správa:** zapomenuté heslo správce obnoví příkaz `sudo ./reset-password.sh` přímo na serveru.
+- **Opraveno:** AutoDJ hraje dál bez přerušení, i když server zrovna dlouho zavádí nastavení nebo hudbu jiné stanice.
+
 ## 0.6.0
 - **Zdroje:** přepnutí při špatné kvalitě, až čtyři linky téhož programu najednou, příjem AES67 a Livewire ze studiové sítě.
 - **Zvuk:** Master_Me, jiná úprava pro řeč a hudbu, srovnání před a po s nahrávkami.

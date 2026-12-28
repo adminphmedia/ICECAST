@@ -1,17 +1,19 @@
-import { randomInt } from 'node:crypto'
+import { createHmac, randomInt } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { FastifyRequest } from 'fastify'
-import { type App, z, Id } from '../http.ts'
+import { type App, z, Id, page, Paging } from '../http.ts'
 import { q, one, tx, type Row } from '../db.ts'
 import { audit, stationOf } from '../auth.ts'
-import { decrypt, newToken, safeEqual, sha256 } from '../crypto.ts'
+import { decrypt, derive, newToken, safeEqual, sha256 } from '../crypto.ts'
+import { signed } from '../clips.ts'
+import { playlistTracks } from '../compile.ts'
 import { env } from '../env.ts'
 import { ApiError, conflict, invalid, notFound } from '../errors.ts'
 import { nodeOnline, setNowPlaying } from '../live.ts'
-import { readTags, songView } from '../library.ts'
+import { artworkUrl, readTags, songView } from '../library.ts'
 import { storeMedia } from '../media.ts'
 import { WebmToOgg } from '../ogg.ts'
 import { serve, sessions, studioPackage, updateKey } from '../studio.ts'
@@ -21,6 +23,7 @@ import { encoderOf } from './playout.ts'
 const Uuid = z.uuid(), LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const newCode = () => Array.from({ length: 12 }, (_, i) => (i && i % 4 === 0 ? '-' : '') + LETTERS[randomInt(LETTERS.length)]).join(''), codeHash = (c: string) => sha256('studio:' + c.toUpperCase().replace(/[^A-Z0-9]/g, ''))
 const recordingPath = (id: string) => `${env.dataDir}/studio/${id}.mp3`
+const libraryKey = derive('studio-library')
 const SW = { config: { perm: 'stations:write' as const } }, SR = { config: { perm: 'monitoring:read' as const } }, LIVE = { config: { perm: 'routing:switch' as const } }
 
 const Config = z.object({
@@ -47,23 +50,26 @@ export async function tendStudio(): Promise<void> {
 export default async function (app: App) {
   // ---- from a browser ------------------------------------------------------------------------------------------------
   const tickets = new Map<string, { until: number; stationId: string; sourceId: string; username: string }>()
-  const issue = (st: Row, s: Row, username: string) => {
+  // Lists and songs are asked for during the whole broadcast, so this access lasts longer than the ticket. It opens nothing else.
+  const mark = (s: string) => createHmac('sha256', libraryKey).update(s).digest('base64url').slice(0, 32)
+  const libraryToken = (st: Row, s: Row, account: boolean) => { const t = `${st.id}.${s.id}.${account ? 'a' : 'd'}.${Math.floor(Date.now() / 1000) + 12 * 3600}`; return `orca_l_${t}.${mark(t)}` }
+  const issue = (st: Row, s: Row, username: string, library: 'account' | 'presenter' | null) => {
     for (const [k, t] of tickets) if (t.until < Date.now()) tickets.delete(k)
     const ticket = newToken('orca_live_')
     tickets.set(sha256(ticket), { until: Date.now() + 60_000, stationId: st.id, sourceId: s.id, username })
-    return { ticket, url: `${env.publicUrl.replace(/^http/, 'ws')}/api/v1/studio/live?ticket=${ticket}`, expiresInSeconds: 60, stationId: st.id as string, stationName: st.name as string, sourceId: s.id as string, sourceName: s.data.name as string }
+    return { ticket, url: `${env.publicUrl.replace(/^http/, 'ws')}/api/v1/studio/live?ticket=${ticket}`, expiresInSeconds: 60, stationId: st.id as string, stationName: st.name as string, sourceId: s.id as string, sourceName: s.data.name as string, /** For GET /studio/library, null = songs are not allowed. */ libraryToken: library && libraryToken(st, s, library === 'account') }
   }
   app.post('/stations/:id/studio/ticket', { ...LIVE, schema: { params: Id, body: z.object({ sourceId: Uuid }) } }, async req => {
     const st = await stationOf(req, req.params.id), s = await one("select * from sources where id=$1 and station_id=$2 and data->>'kind'='push'", [req.body.sourceId, st.id])
     if (!s) throw invalid('sourceId', 'not_found', 'Choose a source for a studio')
     await audit(req, 'studio-open', `${st.name}: ${s.data.name}`)
-    return issue(st, s, req.actor.username)
+    return issue(st, s, req.actor.username, req.actor.permissions.has('media:read') ? 'account' : null)
   })
   /** A presenter signs in with the name and password from the section Presenters, without an account in the administration. */
   app.post('/studio/sign-in', { config: { perm: 'public', rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { body: z.object({ station: z.string().max(100), username: z.string().max(100), password: z.string().max(200) }) } }, async req => {
     const b = req.body, st = await one('select * from stations where slug=$1 and active', [b.station]), list = st ? await q("select * from sources where station_id=$1 and enabled and data->>'kind'='push' and data->>'username'=$2 and password_enc is not null", [st.id, b.username]) : [], s = list.find(x => safeEqual(decrypt(x.password_enc), b.password))
     if (!st || !s) throw new ApiError(401, 'invalid_credentials', 'Wrong station, name or password')
-    return issue(st, s, b.username)
+    return issue(st, s, b.username, s.data.dj?.library ? 'presenter' : null)
   })
   app.get('/studio/live', { websocket: true, config: { perm: 'public' }, schema: { hide: true, querystring: z.object({ ticket: z.string().max(200) }) } }, (ws, req) => {
     const k = sha256((req.query as { ticket: string }).ticket), t = tickets.get(k), early: [Buffer, boolean][] = [], keep = (d: Buffer, bin: boolean) => { if (early.length < 100) early.push([d, bin]) }
@@ -71,9 +77,31 @@ export default async function (app: App) {
     void (async () => {
       const st = t && t.until > Date.now() ? await one('select * from stations where id=$1 and active', [t.stationId]) : null, s = st && await one('select * from sources where id=$1 and station_id=$2', [t!.sourceId, st.id])
       if (!st || !s) { ws.send(JSON.stringify({ type: 'error', code: 'invalid_ticket', message: 'Open the studio again' })); return ws.close(4401) }
-      serve(ws, { id: crypto.randomUUID(), st, s, username: t!.username }, async (artist, title) => { await setNowPlaying(st.id, artist, title, null); if (nodeOnline(st.node_id)) await command(st.node_id, 'engine.meta', { stationId: st.id, artist: artist ?? '', title }) })
+      serve(ws, { id: crypto.randomUUID(), st, s, username: t!.username }, async (artist, title, fileId) => { const m = fileId ? await one('select * from media_files where id=$1 and station_id=$2', [fileId, st.id]) : null; await setNowPlaying(st.id, artist, title, m && artworkUrl(st.slug, m), new Date(), null, m ? { album: m.meta.album ?? null, year: m.meta.year ?? null, isrc: m.meta.isrc ?? null, durationMs: m.meta.seconds ? Math.round(m.meta.seconds * 1000) : null, fileId: m.id } : undefined); if (nodeOnline(st.node_id)) await command(st.node_id, 'engine.meta', { stationId: st.id, artist: artist ?? '', title }) })
       ws.off('message', keep); for (const [d, bin] of early) ws.emit('message', d, bin)
     })().catch(() => ws.close(1011))
+  })
+  /** Songs of the station for the decks of the web studio. */
+  const studioStation = async (req: FastifyRequest): Promise<Row> => {
+    const [, station, source, who, exp, sig] = /^Bearer orca_l_([0-9a-f-]{36})\.([0-9a-f-]{36})\.([ad])\.(\d+)\.([\w-]+)$/i.exec(req.headers.authorization ?? '') ?? [], bad = () => new ApiError(401, 'invalid_ticket', 'Open the studio again')
+    if (!sig || !safeEqual(sig, mark(`${station}.${source}.${who}.${exp}`)) || Number(exp) * 1000 < Date.now()) throw bad()
+    const st = await one("select t.*, s.data->'dj' dj, s.enabled on_air from stations t join sources s on s.station_id=t.id where t.id=$1 and s.id=$2 and t.active", [station, source])
+    // Taking the permission away works at once.
+    if (!st || (who === 'd' && !(st.on_air && st.dj?.library))) throw bad()
+    return st
+  }
+  const LIB = { config: { perm: 'public' as const, rateLimit: { max: 120, timeWindow: '1 minute' } } }
+  app.get('/studio/library', { ...LIB, schema: { querystring: Paging.extend({ search: z.string().max(100).optional(), playlistId: Uuid.optional(), folder: z.string().max(300).optional(), category: z.string().max(100).optional(), ids: z.string().max(4000).regex(/^[0-9a-f-]{36}(,[0-9a-f-]{36})*$/).optional() }) } }, async req => {
+    const st = await studioStation(req), f = req.query, lists = f.playlistId ? await q('select * from playlists where station_id=$1', [st.id]) : [], p = lists.find(l => l.id === f.playlistId)
+    if (f.playlistId && !p) throw notFound()
+    const ids = p ? playlistTracks(p, await q("select * from media_files where station_id=$1 and kind='music' order by lower(meta->>'artist'), lower(coalesce(meta->>'title',name))", [st.id]), lists).map(m => m.id) : f.ids?.split(',') ?? null
+    return page(f, "media_files where station_id=$1 and kind='music' and not (meta ? 'failed') and ($2::text is null or concat_ws(' ',name,meta->>'artist',meta->>'title',meta->>'album') ilike '%'||$2||'%') and ($3::text is null or meta->>'category'=$3) and ($4::text is null or coalesce(meta->>'folder','')=$4) and ($5::uuid[] is null or id=any($5))",
+      ids ? 'array_position($5::uuid[],id)' : "lower(meta->>'artist') nulls last, lower(coalesce(meta->>'title',name))", [st.id, f.search || null, f.category ?? null, f.folder ?? null, ids],
+      m => ({ id: m.id as string, artist: (m.meta.artist ?? null) as string | null, title: (m.meta.title ?? m.name.replace(/\.[^.]+$/, '')) as string, seconds: (m.meta.seconds ?? null) as number | null, category: (m.meta.category ?? null) as string | null, cueIn: (m.meta.cueIn ?? 0) as number, cueOut: (m.meta.cueOut ?? m.meta.seconds ?? null) as number | null, gainDb: (m.meta.gainDb ?? 0) as number, fadeIn: (m.meta.fadeIn ?? null) as number | null, fadeOut: (m.meta.fadeOut ?? null) as number | null, overlap: (m.meta.overlap ?? null) as number | null, artworkUrl: artworkUrl(st.slug, m), audioUrl: env.publicUrl + signed(`/library/${m.id}`, 12 * 3600).url }))
+  })
+  app.get('/studio/library/lists', LIB, async req => {
+    const st = await studioStation(req), m = await q("select id, meta from media_files where station_id=$1 and kind='music'", [st.id]), lists = await q('select * from playlists where station_id=$1 order by position, created_at', [st.id]), names = (k: string) => [...new Set(m.map(x => x.meta[k] as string).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+    return { playlists: lists.map(p => ({ id: p.id as string, name: p.name as string, music: p.data.music !== false, trackCount: playlistTracks(p, m, lists).length })), folders: names('folder'), categories: names('category') }
   })
   const sesView = (s: { id: string; stationId: string; stationName: string; sourceId: string; sourceName: string; username: string; startedAt: Date; bytes: number }) => ({ id: s.id, stationId: s.stationId, stationName: s.stationName, sourceId: s.sourceId, sourceName: s.sourceName, username: s.username, startedAt: s.startedAt, bytes: s.bytes })
   app.get('/studio/sessions', SR, async req => [...sessions.values()].filter(s => !req.actor.stationIds || req.actor.stationIds.has(s.stationId)).map(sesView))

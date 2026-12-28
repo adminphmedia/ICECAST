@@ -28,9 +28,15 @@ Every presenter has an address, a name and a password for their own program (BUT
 
 - **Allowed times**: outside them a presenter can connect but does not get on air.
 - **By the schedule only**: may broadcast only during their own programme.
-- **Record**: the entry is in the archive and in the history of entries.
+- **Record**: every entry is saved as a file of its own.
+- **Songs in the web studio**: the presenter may play music from the library of the station.
 
 Adding a presenter disconnects listeners for a moment, changing the times does not.
+
+## Recordings of entries
+With **Record** on, the server saves exactly what the presenter sent, without sound processing and without the rest of the broadcast. It records the whole time the presenter is connected, even when they are not on air. Every connection has its own file. A connection shorter than three seconds is not saved, and a file has 12 hours at most.
+
+The recordings are in the **History of entries**, where you can listen to them, download them and delete them. They are kept for 90 days. You can change that for each presenter, and the change also applies to the recordings you already have.
 
 ## Playout program
 When ORCA RadioAir sends the programmes, the schedule on the web comes from it. The station's own schedule has priority.

@@ -38,7 +38,7 @@ async function openMount(st: Row, s: Row, name: string, type: string): Promise<{
   })
 }
 /** The browser first says what it will send, then sends pieces of the recording, and between them the names of songs. */
-export function serve(ws: WebSocket, x: { id: string; st: Row; s: Row; username: string }, title: (artist: string | null, title: string) => Promise<void>): void {
+export function serve(ws: WebSocket, x: { id: string; st: Row; s: Row; username: string }, title: (artist: string | null, title: string, fileId: string | null) => Promise<void>): void {
   let conv: WebmToOgg | null = null, link: Awaited<ReturnType<typeof openMount>> | null = null, started = false, over = false, chain = Promise.resolve()
   const say = (o: object) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)) }, ses: Session = { id: x.id, stationId: x.st.id, stationName: x.st.name, sourceId: x.s.id, sourceName: x.s.data.name, username: x.username, startedAt: new Date(), bytes: 0, close: why => stop(why) }
   const stop = (why: string) => { if (over) return; over = true; clearInterval(stats); clearTimeout(idle); say({ type: 'ended', reason: why }); if (link) { try { if (conv) link.socket.write(conv.end()) } catch { /* going away anyway */ } link.socket.end() } sessions.delete(x.id); bus.emit('studio', x.st.id); setTimeout(() => ws.close(1000), 200) }
@@ -51,7 +51,7 @@ export function serve(ws: WebSocket, x: { id: string; st: Row; s: Row; username:
     chain = chain.then(async () => {
       if (over) return
       if (!binary) {
-        const m = JSON.parse(data.toString()) as { type?: string; mime?: string; artist?: string | null; title?: string }
+        const m = JSON.parse(data.toString()) as { type?: string; mime?: string; artist?: string | null; title?: string; /** A song from the library; its details then go to the history and the reports. */ fileId?: string }
         if (m.type === 'start' && !started) {
           started = true
           const mime = String(m.mime ?? '').toLowerCase()
@@ -60,7 +60,7 @@ export function serve(ws: WebSocket, x: { id: string; st: Row; s: Row; username:
           link = await openMount(x.st, x.s, x.st.name, 'audio/ogg')
           void link.dead.then(why => stop(why === 'closed' ? 'icecast_closed' : why))
           sessions.set(x.id, ses); bus.emit('studio', x.st.id); say({ type: 'live' })
-        } else if (m.type === 'meta' && typeof m.title === 'string' && m.title.trim()) await title(m.artist?.trim().slice(0, 200) || null, m.title.trim().slice(0, 200))
+        } else if (m.type === 'meta' && typeof m.title === 'string' && m.title.trim()) await title(m.artist?.trim().slice(0, 200) || null, m.title.trim().slice(0, 200), /^[0-9a-f-]{36}$/.test(m.fileId ?? '') ? m.fileId! : null)
         else if (m.type === 'stop') stop('stopped')
         return
       }

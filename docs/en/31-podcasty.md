@@ -19,6 +19,14 @@ Music in a podcast needs other rights than music on air. The podcast therefore n
 ## Where to register it
 Enter the address `…/podcasts/{name}/feed.xml` in Spotify for Creators, Apple Podcasts Connect and others. You register once and the services take new episodes by themselves.
 
+## Your own episode
+Upload an episode recorded elsewhere with **Upload an episode**. MP3 and M4A stay unchanged, the server converts other formats to MP3. A file can have up to 2 GB. The episode starts as a draft.
+
+For every episode you can fill in:
+- **Season and episode number**. Apps sort episodes by them.
+- **Kind**: a full episode, a trailer or a bonus.
+- **Schedule**: the day and time when the episode is published by itself.
+
 ## An episode from the archive
 You can also make an episode by hand: choose the start and the end in the archive.
 

@@ -28,9 +28,15 @@ Každý moderátor má vlastní adresu, jméno a heslo pro svůj program (BUTT, 
 
 - **Povolené časy**: mimo ně se moderátor připojí, ale do vysílání se nedostane.
 - **Jen podle programu**: vysílat může pouze během svého pořadu.
-- **Nahrávat**: vstup najdeš v archivu a v historii vstupů.
+- **Nahrávat**: každý vstup se uloží jako samostatný soubor.
+- **Skladby ve webovém studiu**: moderátor smí hrát hudbu z knihovny stanice.
 
 Přidání moderátora krátce odpojí posluchače, změna časů ne.
+
+## Záznamy vstupů
+Se zapnutou volbou **Nahrávat** server uloží přesně to, co moderátor poslal, bez zpracování zvuku a bez ostatního vysílání. Nahrává se po celou dobu připojení, tedy i když moderátor zrovna není ve vysílání. Každé připojení má svůj soubor. Připojení kratší než tři sekundy se neuloží a soubor má nejvýš 12 hodin.
+
+Záznamy najdeš v **Historii vstupů**, kde je můžeš poslechnout, stáhnout a smazat. Drží se 90 dní. Dobu změníš u moderátora a platí i pro záznamy, které už máš.
 
 ## Odbavovací program
 Když pořady posílá ORCA RadioAir, program na webu se bere z něj. Vlastní program stanice má přednost.

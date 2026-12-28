@@ -13,6 +13,15 @@ Moderátor se přihlásí jménem a heslem z oddílu **Moderátoři**, účet v 
 
 Záznam z prohlížeče můžeš uložit do knihovny.
 
+## Hudba ve webovém studiu
+Do živého vstupu můžeš pouštět skladby z knihovny stanice. Hudba a mikrofon se míchají v prohlížeči a na server jde hotový zvuk.
+
+1. Vyhledej skladbu a přidej ji do **pořadí**, nebo ji vlož přímo na jeden ze dvou přehrávačů.
+2. Stiskni **Další**. Při zapnutém **Automaticky** skladby navazují samy, s přechody podle knihovny.
+3. Zapni mikrofon a mluv. **Ztlumení pod hlasem** stáhne hudbu, když mluvíš, a potom ji vrátí.
+
+Název skladby se posluchačům změní sám. Používej sluchátka: z reproduktorů by se hudba dostala do mikrofonu. Kdo smí hrát skladby, určuje volba **Skladby ve webovém studiu** u moderátora. U moderátorů založených před verzí 0.7.0 je vypnutá.
+
 ## ORCA Encoder
 Program pro počítač, který je ve studiu stále zapnutý. Potřebuje **Node.js 22** a **ffmpeg**.
 

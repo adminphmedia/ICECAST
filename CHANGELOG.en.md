@@ -1,5 +1,14 @@
 # What is new
 
+## 0.7.0
+- **Presenters:** every live entry is saved as a recording of its own, without the rest of the broadcast.
+- **AutoDJ:** groups of playlists in an exact order, a fade in, fade out and overlap for every song, transitions by loudness.
+- **Library:** a check for duplicate, unassigned and unreadable songs, merging of duplicates, your own cover for a song.
+- **Podcasts:** upload of your own episode, scheduled publishing, season, number and kind of an episode.
+- **Web studio:** songs from the library of the station under the microphone, following by themselves and going down under the voice.
+- **Administration:** the command `sudo ./reset-password.sh` on the server restores a forgotten administrator password.
+- **Fixed:** the AutoDJ plays on without a break even when the server takes long to apply the settings or music of another station.
+
 ## 0.6.0
 - **Sources:** switching when the quality is poor, up to four links of the same programme at once, AES67 and Livewire from the studio network.
 - **Sound:** Master_Me, different processing for speech and music, comparison before and after with recordings.

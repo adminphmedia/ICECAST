@@ -10,7 +10,7 @@ import { cleanPlayout } from './playout.ts'
 import { sendDeliveries, startIntegrations, watchStations } from './integrations.ts'
 import { measureNew } from './library.ts'
 import { pollInputs } from './metadata.ts'
-import { autoEpisodes } from './podcasts.ts'
+import { autoEpisodes, publishPlanned, resetUploads } from './podcasts.ts'
 import { dueReports } from './reports.ts'
 import { createBackup, deleteBackup } from './backup.ts'
 import { tendAds } from './ads.ts'
@@ -40,6 +40,7 @@ async function minute(): Promise<void> {
     await touchNode(s.node_id)
   }
   await tendSchedules()
+  await publishPlanned()
   void tendScaling().catch(e => console.error('Scaling', e))
   for (const s of await q("select distinct node_id from stations where active and expires_at between now()-interval '70 seconds' and now()")) await touchNode(s.node_id)
   await q("update commands set status='failed', error='No answer from the server', finished_at=now() where status in ('queued','running') and created_at < now()-case when kind like 'archive.%' then interval '1 hour' else interval '2 minutes' end")
@@ -94,6 +95,7 @@ async function hourly(): Promise<void> {
 export function startJobs(log: FastifyBaseLogger): () => void {
   const run = (f: () => Promise<void>, ms: number) => { let busy = false; return setInterval(async () => { if (busy) return; busy = true; try { await f() } catch (err) { log.error({ err }, 'job') } finally { busy = false } }, ms) }
   const timers = [run(minute, 20_000), run(tendInsertion, 5000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(tendSpeech, 10_000), run(tendDna, 10_000), run(tendPrints, 15_000), run(tendObservatory, 10_000), run(tendDab, 5000), run(tendStudio, 60_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000), run(tendNetwork, 10_000), run(tendAds, 60_000), run(watchRules, 5000), run(tendBilling, 3600_000), run(tendOperations, 3600_000), run(tendShield, 20_000)]
+  void resetUploads().catch(err => log.error({ err }, 'job'))
   void loadBreaks().catch(err => log.error({ err }, 'job'))
   void resetSpeech().catch(err => log.error({ err }, 'job'))
   startIntegrations()

@@ -6,7 +6,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test": "node --test 'test/*.test.ts'"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.2",

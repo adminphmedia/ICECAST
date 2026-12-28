@@ -14,7 +14,8 @@ import { touchNode } from '../compile.ts'
 import { geoAvailable, geoPath, loadGeo, lookup } from '../geo.ts'
 import { DEFAULT_TEXT, type Payload, send, TRIGGERS, fieldsOf } from '../integrations.ts'
 import { clean, dls, fill, inputState, type Input, metadataOf, offer, readInput } from '../metadata.ts'
-import { episodeView, podcastView, prepare, removeEpisode, type Podcast } from '../podcasts.ts'
+import { episodeView, podcastView, prepare, removeEpisode, type Podcast, uploadEpisode } from '../podcasts.ts'
+import { storageUse } from '../library.ts'
 import { BLOCKS, build, fileName, periodOf, render, type ReportData, runPath, runReport, stationsOf, TYPES } from '../reports.ts'
 import { csv, xlsx } from '../tables.ts'
 import { zoneOf } from './programme.ts'
@@ -217,12 +218,24 @@ export default async function (app: App) {
     rep.code(201)
     return episodeView((await one('select * from episodes where id=$1', [e.id]))!)
   })
-  app.put('/stations/:id/podcasts/:podcastId/episodes/:episodeId', { ...SW, schema: { params: Ep, body: z.object({ title: str(300).min(1), description: str(10_000).default(''), chapters: z.array(z.object({ start: z.number().min(0), title: str(300).min(1) })).max(500).default([]), artworkUrl: web.nullable().default(null), status: z.enum(['draft', 'published']) }) } }, async req => {
+  /** An episode finished elsewhere. It starts as a draft; the text, the numbers and the time of publishing follow with PUT. */
+  app.post('/stations/:id/podcasts/:podcastId/episodes/upload', { ...SW, schema: { params: Pod, querystring: z.object({ title: str(300).min(1) }) } }, async (req, rep) => {
+    const st = await ask(req), p = await podOf(st, req.params.podcastId), use = await storageUse(st.id), quota = st.data.storageQuotaBytes as number | null
+    if (quota && use.usedBytes >= quota) throw new ApiError(409, 'quota_exceeded', 'The storage of the station is full')
+    const f = await req.file({ limits: { fileSize: 2 * 2 ** 30 } }); if (!f) throw invalid('file', 'required', 'Choose a file')
+    const e = await uploadEpisode(st, p, req.query.title, f)
+    await audit(req, 'episode-upload', req.query.title); rep.code(201)
+    return episodeView(e)
+  })
+  app.put('/stations/:id/podcasts/:podcastId/episodes/:episodeId', { ...SW, schema: { params: Ep, body: z.object({ title: str(300).min(1), description: str(10_000).default(''), chapters: z.array(z.object({ start: z.number().min(0), title: str(300).min(1) })).max(500).default([]), artworkUrl: web.nullable().default(null), status: z.enum(['draft', 'published', 'scheduled']), /** Needed for scheduled. */ publishAt: z.iso.datetime({ offset: true }).nullable().optional(), season: z.number().int().min(1).max(9999).nullable().optional(), episode: z.number().int().min(1).max(99999).nullable().optional(), episodeType: z.enum(['full', 'trailer', 'bonus']).optional() }) } }, async req => {
     const { pod, e } = await epOf(req, req.params), b = req.body
-    if (!['draft', 'published'].includes(e.status)) throw new ApiError(409, 'not_ready', 'The recording is not ready')
+    if (!['draft', 'published', 'scheduled'].includes(e.status)) throw new ApiError(409, 'not_ready', 'The recording is not ready')
     // Music in a podcast needs other rights than music on air. Somebody has to confirm it.
-    if (b.status === 'published' && !pod.data.rightsConfirmed) throw new ApiError(409, 'rights_not_confirmed', 'Confirm in the podcast that you hold the rights to publish it')
-    const n = (await one("update episodes set title=$2, status=$3, published_at=case when $3='published' then coalesce(published_at,now()) end, data=data||$4::jsonb where id=$1 returning *", [e.id, b.title, b.status, JSON.stringify({ description: b.description, chapters: b.chapters.sort((x, y) => x.start - y.start), artworkUrl: b.artworkUrl })]))!
+    if (b.status !== 'draft' && !pod.data.rightsConfirmed) throw new ApiError(409, 'rights_not_confirmed', 'Confirm in the podcast that you hold the rights to publish it')
+    if (b.status === 'scheduled' && !(b.publishAt && Date.parse(b.publishAt) > Date.now())) throw invalid('publishAt', 'range', 'Enter a time in the future')
+    // What an older interface does not send stays as it was.
+    const more = Object.fromEntries(Object.entries({ season: b.season, episode: b.episode, episodeType: b.episodeType, publishAt: b.status === 'scheduled' ? new Date(b.publishAt!).toISOString() : null }).filter(([, v]) => v !== undefined))
+    const n = (await one("update episodes set title=$2, status=$3, published_at=case when $3='published' then coalesce(published_at,now()) end, data=data||$4::jsonb where id=$1 returning *", [e.id, b.title, b.status, JSON.stringify({ description: b.description, chapters: b.chapters.sort((x, y) => x.start - y.start), artworkUrl: b.artworkUrl, ...more })]))!
     await audit(req, 'episode-update', b.title, { status: b.status })
     if (b.status === 'published' && e.status !== 'published') { const { emit } = await import('../integrations.ts'); await emit('episode-published', pod.station_id, { title: b.title, programme: pod.data.title }) }
     return episodeView(n)

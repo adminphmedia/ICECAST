@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { closeSync, cpSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
 import { loadGeo, setGates, startGate } from './gate.ts'
 import type { DesiredState } from '../../../api/src/compile.ts'
@@ -16,7 +18,7 @@ import { beforeAfter, findStreams } from './sound.ts'
 import { hostStat } from './host.ts'
 import { Icecast } from './icecast.ts'
 import { glance, inspect } from './inspect.ts'
-import { applyRecorders, extract, keepSeal, onSegment, pendingUploads, recorderReports, recorderServices, recordingOn, remoteSpace, remove, restoreUploads, storageError, tendRecorders, tendUploads, testStorage, type Upload, verify } from './archive.ts'
+import { applyRecorders, durationOf, extract, keepSeal, onSegment, pendingUploads, recorderReports, recorderServices, recordingOn, remoteSpace, remove, restoreUploads, storageError, tendRecorders, tendUploads, testStorage, type Upload, verify } from './archive.ts'
 import type { FromWorker, ToWorker, WorkerTarget } from './monitor.ts'
 import { cutSpot, forgetSpots, hlsAgain, hlsFeed, MarkReader } from './breaks.ts'
 import { segue, type Side } from './segue.ts'
@@ -26,6 +28,7 @@ import { Quality } from './quality.ts'
 import type { JoinStatus } from './join.ts'
 import { Tracker } from './rules.ts'
 import { execText, Service } from './service.ts'
+import { applyTakes, sendTakes, tendTakes } from './takes.ts'
 import { analyse, checkScript } from './analyse.ts'
 import { capLog, DATA, log, readJson, readText, sleep, Tail, writeAtomic } from './util.ts'
 
@@ -194,7 +197,7 @@ async function tendDj(s: Stn): Promise<void> {
   const id = s.dj.d.sourceId, now = Date.now()
   s.dj.fill(now, 6, id => event('voice-missed', { stationId: s.d.id, voiceId: id }))
   await mixVoices(s)
-  const push = async (i: Item) => { s.sent = [...s.sent.slice(-9), i]; await engineCommand(socketOf(s), `orca.push ${id} ${s.dj!.uri(i, stnDir(s.d.id))}`) }
+  const push = async (i: Item) => { const before = s.sent.at(-1) ?? s.dj!.now; s.sent = [...s.sent.slice(-9), i]; await engineCommand(socketOf(s), `orca.push ${id} ${s.dj!.uri(i, stnDir(s.d.id), before)}`) }
   const urgent = s.onAir === id ? s.dj.urgent(now) : null
   if (urgent && !s.sent.some(i => i.force && i.playlistId === urgent.playlistId && now - i.playAt < 120e3)) {
     ;(await recall(s)).upcoming.unshift(urgent)
@@ -222,6 +225,8 @@ async function mixVoices(s: Stn): Promise<void> {
     s.dj!.mixed(w.item, w.key, { file, ...await segue(side(w.before), { ...v, file: `${dir}/media/${v.fileId}${v.ext}` }, side(w.after), ['-c:a', 'flac', '-f', 'flac', file]) })
   } catch (e) { s.dj?.drop(w.item.id); event('voice-missed', { stationId: s.d.id, voiceId: w.item.voice!.id, error: (e as Error).message.slice(0, 300) }) } finally { mixing.delete(s) }
 }
+/** Without what only this program needs. */
+const plain = ({ undo: _u, ...i }: Item): Item => i
 /** Songs handed over to the engine that have not started yet. */
 function pending(s: Stn): Item[] { const i = s.sent.findIndex(x => x.id === s.dj?.now?.id); return i < 0 ? s.sent.filter(x => !s.dj?.history.some(h => h.trackId === x.trackId && h.at >= x.playAt - 60e3)) : s.sent.slice(i + 1) }
 /** Takes them back, so that the list can be changed from its very first song. */
@@ -296,6 +301,7 @@ async function apply(next: DesiredState): Promise<void> {
   // Several stations at a time: starting an engine is slow, but starting all at once would starve the ones on air.
   const todo = [...next.stations]
   await Promise.all(Array.from({ length: 3 }, async () => { for (let d = todo.shift(); d; d = todo.shift()) { const x = d; await attempt(() => applyStation(x)) } }))
+  await attempt(() => applyTakes(next.stations.flatMap(d => (d.takes ?? []).map(t => ({ ...t, stationId: d.id })))))
   await attempt(() => applyRecorders(next.stations.flatMap(d => d.recorders.map(r => ({ ...r, stationId: d.id }))), next.storage))
   applyMonitors(next)
   // Copies for other servers may take long, so they are not waited for.
@@ -450,7 +456,11 @@ async function measure(): Promise<void> {
     s.tracker.check('offline', known && !on)
     s.tracker.check('backup', known && !!on && on !== s.d.monitor.order[0] && s.d.monitor.order.length > 1 && !JSON.parse(s.forced || '{}')[s.d.outputs[0]!])
   }
-  if (!applying) tendRecorders((id, mount) => !!instances.get(id)?.report?.mounts.some(m => m.mountName === mount && m.online), host.diskTotalBytes > 0 && host.diskUsedBytes / host.diskTotalBytes > 0.97)
+  if (!applying) {
+    const online = (id: string, mount: string) => !!instances.get(id)?.report?.mounts.some(m => m.mountName === mount && m.online), full = host.diskTotalBytes > 0 && host.diskUsedBytes / host.diskTotalBytes > 0.97
+    tendRecorders(online, full); tendTakes(online, full)
+  }
+  if (connected) void sendTakes(upload)
   void tendUploads(); void sendClips().catch(e => log(`Recording: ${(e as Error).message}`))
 }
 const started = Date.now()
@@ -566,7 +576,7 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   'autodj.enqueue': async a => { const s = stnOf(a), i = (await recall(s)).enqueue(a.trackId, a.position ?? 0, a.by ?? 'admin'); await tendDj(s); return i },
   'autodj.remove': async a => { const s = stnOf(a), had = (await recall(s)).remove(a.itemId); await tendDj(s); if (!had) throw new Error('The song is no longer in the queue') },
   'autodj.move': async a => { const s = stnOf(a); try { (await recall(s)).move(a.itemId, a.position) } finally { await tendDj(s) } },
-  'autodj.preview': async a => djOf(a).preview(Math.min(200, a.count ?? 20), a.from ? Date.parse(a.from) : Date.now()),
+  'autodj.preview': async a => djOf(a).preview(Math.min(200, a.count ?? 20), a.from ? Date.parse(a.from) : Date.now()).map(plain),
   /** Plays files over the programme on all outputs, one after another. */
   'insert.play': async a => {
     const s = stnOf(a), dir = stnDir(s.d.id)
@@ -586,6 +596,17 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   },
   'script.check': async a => checkScript(a.code),
   'engine.release': async a => void await engineCommand(socketOf(stnOf(a)), `orca.release ${a.sourceId}`),
+  /** An uploaded episode in a format that podcast programs do not play. It may be large, so it goes through the disk. */
+  'archive.convert': async a => {
+    const f = `${DATA}/tmp-${a.clipId}`, o = `${f}.mp3`
+    try {
+      const r = await fetch(`${API}/agent/media/${a.fileId}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1800_000) }); if (!r.ok || !r.body) throw new Error(`Audio file: ${r.status}`)
+      await pipeline(Readable.fromWeb(r.body as never), createWriteStream(f))
+      await ffmpeg(['-y', '-i', f, '-map', '0:a:0', '-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', o], undefined, 3600_000)
+      await upload(a.clipId, o, { stationId: a.stationId, kind: 'clip', ext: 'mp3' })
+      return { seconds: await durationOf(o) }
+    } finally { rmSync(f, { force: true }); rmSync(o, { force: true }) }
+  },
   'archive.extract': async a => { const r = await extract(a); try { await upload(a.clipId, r.file, { stationId: a.stationId, kind: 'clip', ext: r.ext }) } finally { rmSync(r.file, { force: true }) } },
   'archive.seal': async a => keepSeal(a),
   'archive.delete': async a => remove(a.files),
@@ -663,7 +684,7 @@ async function sync(): Promise<void> {
       host, instances: [...instances.values()].map(i => i.report ?? { id: i.d.id, online: false, version: null, startedAt: null, listeners: 0, clients: 0, sources: 0, listenerConnections: 0, sourceConnections: 0, bandwidthOutBps: 0, bandwidthInBps: 0, mounts: [] }),
       services: [...[...instances.values()].map(i => ({ ...i.svc.report(), connections: i.report?.clients ?? null })), ...[...stations.values()].map(s => s.svc.report()), ...recorderServices().map(s => s.report()), { name: 'agent', kind: 'agent', id: null, status: 'running', since: new Date(started).toISOString(), restarts: 0, cpuPercent: null, memoryBytes: process.memoryUsage.rss(), openFiles: null, connections: null }],
       monitors: pool.flatMap(p => p.monitors), probes: pool.flatMap(p => p.probes), storage: { error: storageError, waiting: pendingUploads().length, ...(remoteSpace ?? { totalBytes: null, freeBytes: null }) },
-      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { up: v.up, held: v.held, since: s.since.get(id) ?? null, lastError: null, ...(s.judged[id] ? { quality: s.judged[id] } : {}), ...(s.links[id] ? { links: s.links[id] } : {}) }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])), recorders: recorderReports(s.d.id), ...(s.d.byContent ? { content: s.content } : {}), ...(s.dj ? { dj: { now: s.dj.now, next: [...pending(s), ...s.dj.upcoming].slice(0, 12) } } : {}) })),
+      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { up: v.up, held: v.held, since: s.since.get(id) ?? null, lastError: null, ...(s.judged[id] ? { quality: s.judged[id] } : {}), ...(s.links[id] ? { links: s.links[id] } : {}) }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])), recorders: recorderReports(s.d.id), ...(s.d.byContent ? { content: s.content } : {}), ...(s.dj ? { dj: { now: s.dj.now && plain(s.dj.now), next: [...pending(s), ...s.dj.upcoming].slice(0, 12).map(plain) } } : {}) })),
     },
   }
   const r = await call('/agent/sync', { method: 'POST', body: JSON.stringify(body) })
@@ -716,4 +737,5 @@ void every(1000, () => { if (!applying) for (const x of [...instances.values(), 
 void every(5000, measure)
 void every(400, sendFeeds)
 void every(3000, watchMarks)
-void every(1000, async () => { if (!applying) await Promise.all([...stations.values()].filter(s => s.status && !s.svc.busy).map(async s => { try { readEvents(s); await applyForced(s); await applyWindows(s); await followContent(s); await tendDj(s) } catch { /* the engine is busy or restarting */ } })) })
+// Also while new settings are being applied: that can take minutes when music is downloaded for one station, and the AutoDJ of the others would run out of songs.
+void every(1000, async () => { await Promise.all([...stations.values()].filter(s => s.status && !s.svc.busy).map(async s => { try { readEvents(s); await applyForced(s); await applyWindows(s); await followContent(s); await tendDj(s) } catch { /* the engine is busy or restarting */ } })) })

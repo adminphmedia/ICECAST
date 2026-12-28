@@ -26,3 +26,12 @@ A program signs in with a key, not with a person's password.
 4. Copy the key, it is shown only once.
 
 **Rotate** creates a new key. The old one works for another 24 hours, so that you have time to replace it in your programs. If a key has leaked, delete it instead. Give artificial intelligence and other automation read-only permissions. The whole API is described at `/api/v1/openapi.json`.
+
+## Nobody can sign in to the administration
+When the only administrator loses the password, a command on the server helps. Run it in the folder of ORCA STREAM (usually `/opt/orca`):
+
+- `sudo ./reset-password.sh` lists the administrators,
+- `sudo ./reset-password.sh NAME` sets a temporary password, switches two-factor authentication off and signs out all devices,
+- with `--keep-2fa` two-factor authentication stays on.
+
+Change the password after signing in. The command does not touch the broadcast and leaves a record in the audit.

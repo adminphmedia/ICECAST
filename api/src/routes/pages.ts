@@ -52,7 +52,7 @@ export default async function (app: App) {
   const demand = async (st: Row) => {
     const p = publicOf(st).onDemand
     if (!p.enabled || !p.rightsConfirmed) return []
-    const m = await q("select * from media_files where station_id=$1 and kind='music'", [st.id]), ids = new Set((await q('select * from playlists where station_id=$1 and id=any($2)', [st.id, p.playlistIds])).flatMap(l => playlistTracks(l, m).map(t => t.id)))
+    const m = await q("select * from media_files where station_id=$1 and kind='music'", [st.id]), lists = await q('select * from playlists where station_id=$1', [st.id]), ids = new Set((await q('select * from playlists where station_id=$1 and id=any($2)', [st.id, p.playlistIds])).flatMap(l => playlistTracks(l, m, lists).map(t => t.id)))
     return m.filter(x => x.meta.onDemand || ids.has(x.id)).map(x => ({ id: x.id as string, artist: x.meta.artist as string | null ?? null, title: (x.meta.title ?? x.name.replace(/\.[^.]+$/, '')) as string, seconds: x.meta.seconds ?? null, url: signed(`/library/${x.id}`, 6 * 3600).url }))
   }
   view('on-demand', st => publicOf(st).onDemand.enabled, 'ondemand', async (st, lang) => listenPage(await demand(st), publicOf(st).onDemand.allowDownload, lang))

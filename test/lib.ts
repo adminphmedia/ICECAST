@@ -1,6 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process'
 export const API = process.env.API ?? 'http://127.0.0.1:8080'
 export const ICE = process.env.ICE ?? 'http://127.0.0.1:8000'
+/** Address of this computer as the API sees it. For an API in a container of its own network: HOOKS=http://172.17.0.1 */
+export const HOOKS = process.env.HOOKS ?? 'http://127.0.0.1'
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 export let token = process.env.TOKEN ?? ''
 export const setToken = (t: string) => { token = t }

@@ -35,8 +35,8 @@ const SourceBody = z.object({
   connectTimeout: z.number().min(2).max(60).default(10), silenceThresholdDb: z.number().min(-90).max(-10).nullable().default(-50), silenceSeconds: z.number().min(0).max(3600).nullable().default(15), recoverySeconds: z.number().min(0).max(3600).default(30),
   /** The sound is taken out of a video stream. */
   demux: z.boolean().default(false), matchLufs: z.number().min(-30).max(-8).nullable().default(null),
-  autodj: z.object({ crossfadeSeconds: z.number().min(0).max(15).default(3), artistMinutes: z.number().int().min(0).max(1440).default(30), titleMinutes: z.number().int().min(0).max(10080).default(120) }).nullable().default(null),
-  dj: z.object({ displayName: z.string().trim().min(1).max(100), windows: z.array(z.object({ days: z.array(z.number().int().min(1).max(7)).min(1).max(7), from: Clock, to: Clock })).max(50).default([]), onlySchedule: z.boolean().default(false), record: z.boolean().default(false) }).nullable().default(null),
+  autodj: z.object({ crossfadeSeconds: z.number().min(0).max(15).default(3), artistMinutes: z.number().int().min(0).max(1440).default(30), titleMinutes: z.number().int().min(0).max(10080).default(120), /** smart = the next song begins when the one before it gets quiet. */ transition: z.enum(['normal', 'smart']).optional() }).nullable().default(null),
+  dj: z.object({ displayName: z.string().trim().min(1).max(100), windows: z.array(z.object({ days: z.array(z.number().int().min(1).max(7)).min(1).max(7), from: Clock, to: Clock })).max(50).default([]), onlySchedule: z.boolean().default(false), record: z.boolean().default(false), keepDays: z.number().int().min(1).max(3650).nullable().optional(), library: z.boolean().optional() }).nullable().default(null),
   /** A source that sounds bad gives way to another one. */
   quality: z.object({ enabled: z.boolean(), minScore: z.number().int().min(1).max(100).default(60), holdSeconds: z.number().int().min(5).max(300).default(10), returnSeconds: z.number().int().min(5).max(3600).default(60), allowMusic: z.boolean().default(false) }).nullable().default(null),
   sdp: Sdp.nullable().default(null), links: z.array(Link).max(3).default([]), linkLatencyMs: z.number().int().min(500).max(8000).default(2000),
@@ -279,6 +279,9 @@ export default async function (app: App) {
   app.put('/stations/:id/sources/:sourceId', { ...W, schema: { params: Src, body: SourceBody } }, async req => {
     const st = await stationOf(req, req.params.id), s = await sourceOf(st, req.params.sourceId), b = { ...req.body }
     await checkSource(st, b, s.id)
+    // An interface that does not know the newer fields must not lose them.
+    if (b.autodj && !b.autodj.transition && s.data.autodj?.transition) b.autodj = { ...b.autodj, transition: s.data.autodj.transition }
+    if (b.dj && s.data.dj) b.dj = { ...b.dj, keepDays: b.dj.keepDays === undefined ? s.data.dj.keepDays : b.dj.keepDays, library: b.dj.library ?? s.data.dj.library }
     const { priority, enabled, password, ...data } = b
     const enc = b.kind !== 'push' ? null : password && password !== MASK ? encrypt(password) : s.password_enc ?? encrypt(randomPassword())
     const n = await one('update sources set priority=coalesce($2,priority),enabled=$3,data=$4,password_enc=$5 where id=$1 returning *', [s.id, priority ?? null, enabled, JSON.stringify(data), enc])

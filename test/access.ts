@@ -49,7 +49,7 @@ await api('DELETE', `${I}/mounts/${encodeURIComponent(`/klub-${x}`)}/listeners/$
 await api('DELETE', `${I}/mounts/${encodeURIComponent(`/klub-${x}`)}/listeners/999999`, undefined, { status: 502 })
 // a broken change must not break the server
 const c2 = await api('GET', `${I}/config`)
-await api('PUT', `${I}/config/listenSockets`, c2.draft.listenSockets.map((s: any) => ({ ...s, port: Number(process.env.BUSY_PORT ?? 5433) })))
+await api('PUT', `${I}/config/listenSockets`, c2.draft.listenSockets.map((s: any) => ({ ...s, port: Number(process.env.BUSY_PORT ?? 8080) })))
 const bad = await api('POST', `${I}/config/apply`, { draftRevision: (await api('GET', `${I}/config`)).draftRevision }, { status: 502 }); check('busy port is refused and reported', bad.error.code === 'icecast_error', bad.error.message)
 check('Icecast still runs with the old settings', (await fetch(`${ICE}/status-json.xsl`)).ok)
 await api('POST', `${I}/config/discard`)

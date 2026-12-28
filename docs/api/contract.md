@@ -1,4 +1,4 @@
-# API kontrakt – ORCA STREAM API (v1, server 0.5.0)
+# API kontrakt – ORCA STREAM API (v1, server 0.7.0)
 
 Backend pro administraci. UI (Lovable) mluví **jen** s tímto API, nikdy přímo s Icecastem. Icecast **2.5.0**, volitelně Icecast KH.
 
@@ -861,3 +861,52 @@ Klíč `environments`.
 - `GET /environment` pro každého přihlášeného: `{name: production|test, production: null|{url, apiKey}, configured, blocked[{at, host, what}], allowed[], command}`. Při `test` ukaž nahoře trvalý pruh **Zkušební prostředí**.
 - Jen v testu (jinde `409 not_test`): `PUT /environment/production {url, apiKey} | null`, `POST /environment/pull {slugs|null, dryRun (true)}`, `POST /environment/promote {slugs[], dryRun (true), confirm}`. Obojí vrací `{create[], update[], errors[]}`. Nejdřív náhled, pak potvrzení. `502 production_unreachable|production_refused`.
 - Jedno UI může mít obě prostředí: přepínač jen mění adresu API, přihlášení je pro každé zvlášť. Klíč v ostrém potřebuje práva `stations:read` a `stations:write`.
+
+## 22. Verze 0.7.0 [hotovo]
+
+Nic ze starší části se nezměnilo, jen přibylo. Verze API je `2.6`. Každá část má svůj klíč v `GET /system/features`; na starším serveru klíč chybí, novou část pak skryj. Nová pole jsou v `PUT` nepovinná: co nepošleš, zůstane, jak je. `null` hodnotu smaže.
+
+### 22.1 Nahrávky moderátorů
+Klíč `dj-recordings`. Moderátor má navíc `keepDays: 1–3650 | null` (výchozí 90, `null` = napořád) a `library: bool` (smí hrát skladby ve webovém studiu; u nově založených `true`, u starších `false`). Nahrávání zapíná dosavadní `record`. Změna nepřerušuje.
+- `GET /stations/:id/dj-sessions` má u položky nově `recordings[]`.
+- `GET /stations/:id/dj-recordings?djId=` (stránkované, `archive:read`) → `{id, djId, name, from, to, seconds, sizeBytes, format, expiresAt|null, url}`. `url` platí hodinu, slouží k poslechu i stažení.
+- `DELETE /stations/:id/dj-recordings/:recordingId` (`stations:write`) → 204. Smazání nejde vrátit.
+- Nahrává se celá doba připojení, i mimo vysílání. Každé připojení je jeden soubor, nejvýš 12 hodin; kratší než 3 s se neuloží. Nahrávka se objeví až po odpojení.
+
+### 22.2 Skupiny playlistů
+Klíč `playlist-groups`. Playlist má navíc `members: [{playlistId, songs: 1–100 (1)}]`, nejvýš 50, v pořadí, v jakém hrají. Neprázdné `members` = skupina: `fileIds`, `folders` a `categories` server vyprázdní. Stejný playlist smí být ve skupině vícekrát. `trackCount` a `seconds` počítají skladby všech členů.
+- Chyby: `members circular` (skupina by obsahovala sama sebe), `members too_deep` (víc než 5 úrovní), `members not_found`, `addToPlaylistId group` (do skupiny nejde přidat skladba).
+- `DELETE` playlistu, který je ve skupině: `409 conflict`, zpráva jmenuje skupinu.
+- Vypnutý člen a člen mimo své dny a hodiny se přeskočí. Playlist určený jen do skupiny má mít `kind: plan`.
+
+### 22.3 Přechody
+Klíč `song-transitions`.
+- Skladba (`PUT /stations/:id/library/:fileId`) má navíc `fadeIn`, `fadeOut`, `overlap`: 0–15 s, `null` = podle zdroje. `loudEnd` (jen ke čtení) je sekunda, od které je konec skladby tichý.
+- Zdroj AutoDJ: `autodj.transition: normal | smart`. `smart` začne další skladbu, když předchozí utichne; vlastní `overlap` má přednost. Změna této volby AutoDJ krátce **přeruší**.
+- Při `crossfadeSeconds: 0` a `normal` se `overlap` nepoužije, `fadeIn` a `fadeOut` ano.
+
+### 22.4 Kontrola knihovny
+Klíč `library-check`. Čtení `media:read`, změny `media:write`.
+- `GET /stations/:id/library/check` → `{counts {duplicates, unassigned, unreadable}, duplicates[{reason: file|title, songs[]}], unassigned[], unreadable[{…skladba, error}]}`. Seznamy mají nejvýš 200 položek; celé vrací `GET /stations/:id/library?check=duplicates|unassigned|unreadable` se stránkami. `file` = stejný soubor, `title` = stejný interpret a název (může jít o jinou verzi).
+- `POST /stations/:id/library/merge {keepId, removeIds[1–100]}` → `{removed}`. Zbylá skladba převezme místa v playlistech, hlasových vstupech, přáních i historii, ostatní soubory se **smažou**. Nejde vrátit.
+- `POST /stations/:id/library/:fileId/check` zkusí nečitelný soubor znovu; `409 unreadable`, když to nejde.
+
+### 22.5 Obal skladby
+Klíč `song-artwork`. Skladba má navíc `artworkUrl|null` a `ownArtwork: bool`.
+- `POST /stations/:id/library/:fileId/artwork` (multipart `file`, JPEG, PNG nebo WebP do 10 MB) → `{artworkUrl, hasArtwork, ownArtwork}`. Chyby `file unsupported_type|too_large`.
+- `DELETE` na stejné adrese vrátí obal ze souboru. Zvukový soubor se nikdy nemění.
+
+### 22.6 Vlastní epizody podcastu
+Klíč `podcast-upload`. Epizoda má navíc `publishAt|null, season|null, episode|null, episodeType: full|trailer|bonus, uploaded: bool` a stav `scheduled`.
+- `POST /stations/:id/podcasts/:podcastId/episodes/upload?title=` (multipart `file`, do 2 GB) → 201 epizoda. MP3 a M4A zůstanou beze změny, jiné formáty se převádějí: stav `preparing`, potom `draft`, nebo `failed`. Průběh nahrávání měř v prohlížeči (`XMLHttpRequest.upload`). `409 quota_exceeded`.
+- `PUT …/episodes/:episodeId` bere navíc `season 1–9999`, `episode 1–99999`, `episodeType`, `status: scheduled` s `publishAt` (ISO s časovým pásmem, v budoucnu; jinak `publishAt range`). Zveřejnění i plánování potřebuje potvrzená práva (`409 rights_not_confirmed`). Zveřejní se do minuty od zvoleného času.
+
+### 22.7 Skladby ve webovém studiu
+Klíč `studio-library`. `POST …/studio/ticket` a `POST /studio/sign-in` vrací navíc `libraryToken` (12 hodin), nebo `null`, když skladby nejsou povolené (účet bez `media:read`, moderátor bez `library`). Posílej ho jako `Authorization: Bearer <libraryToken>`; přihlášení administrace se k těmto dvěma adresám neposílá. `401 invalid_ticket` = otevřít studio znovu.
+- `GET /studio/library?search&playlistId&folder&category&ids&page&pageSize` → stránkované `{id, artist, title, seconds, category, cueIn, cueOut, gainDb, fadeIn, fadeOut, overlap, artworkUrl, audioUrl}`. `audioUrl` platí 12 hodin a smí se přehrávat z jiné adresy (`crossOrigin="anonymous"`). Nejvýš 120 dotazů za minutu, hledání tedy odesílej až po krátké pauze v psaní.
+- `GET /studio/library/lists` → `{playlists[{id, name, music, trackCount}], folders[], categories[]}`.
+- WebSocket: `{"type":"meta","artist":…,"title":…,"fileId":…}`. S `fileId` má skladba v historii album, ISRC, délku i obal.
+- Zvuk míchá prohlížeč. Hotový modul bez závislostí je `docs/api/studio-mixer.ts` (třída `StudioMixer`): dva přehrávače, pořadí, přechody, mikrofon, ztlumení pod hlasem, měřiče. `mixer.output` jde do `MediaRecorder` místo mikrofonu.
+
+### 22.8 Zapomenuté heslo správce
+Jen příkaz na serveru, `sudo ./reset-password.sh [JMÉNO] [--keep-2fa]`. Rozhraní nic nestaví, jen ho uvede v nápovědě na přihlašovací stránce.

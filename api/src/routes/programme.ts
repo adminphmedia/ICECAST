@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import type { FastifyRequest } from 'fastify'
@@ -8,13 +9,15 @@ import { encrypt, hashPassword, randomPassword } from '../crypto.ts'
 import { env } from '../env.ts'
 import { ApiError, conflict, invalid, notFound } from '../errors.ts'
 import { playlistTracks, touchNode } from '../compile.ts'
-import { analyse, matchList, readList, readTags, songView, storageUse } from '../library.ts'
+import { analyse, artworkUrl, DAMAGED, matchList, readList, readTags, review, songView, storageUse } from '../library.ts'
+import { storeImage } from '../playout.ts'
 import { command, stationReport } from '../live.ts'
 import { mediaPath, storeMedia } from '../media.ts'
 import { collisions, dateIn, occurrences, type Occurrence, type Programme, weekday, zoned } from '../schedule.ts'
 import { signed } from '../clips.ts'
 import { csv } from '../tables.ts'
 import { run } from './nodes.ts'
+import { dropTake, keepTakes, TAKES, takeView } from './takes.ts'
 
 const R = { config: { perm: 'media:read' as const } }, W = { config: { perm: 'media:write' as const } }, SW = { config: { perm: 'stations:write' as const } }, SR = { config: { perm: 'stations:read' as const } }
 const Clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use the form 14:30'), Day = z.iso.date(), Days = z.array(z.number().int().min(1).max(7)).max(7)
@@ -23,10 +26,13 @@ const PlaylistBody = z.object({
   name: z.string().trim().min(1).max(100), enabled: z.boolean().default(true), kind: z.enum(['rotation', 'songs', 'minutes', 'hourly', 'plan']).default('rotation'), order: z.enum(['shuffle', 'random', 'sequential']).default('shuffle'), weight: z.number().int().min(1).max(100).default(10),
   everySongs: z.number().int().min(1).max(100).default(4), everyMinutes: z.number().int().min(1).max(720).default(30), atMinute: z.number().int().min(0).max(59).default(0), interrupt: z.boolean().default(false), music: z.boolean().default(true),
   days: Days.default([]), fromTime: Clock.nullable().default(null), toTime: Clock.nullable().default(null), fileIds: z.array(z.uuid()).max(20_000).default([]), categories: z.array(z.string().max(100)).max(100).default([]), folders: z.array(z.string().max(300)).max(100).default([]),
+  /** A group: songs come from these playlists in turn, `songs` from each. Left out = as it was. */
+  members: z.array(z.object({ playlistId: z.uuid(), songs: z.number().int().min(1).max(100).default(1) })).max(50).optional(),
 })
 const SongBody = z.object({
   artist: text(300), title: text(300), album: text(300), genre: text(100), year: z.number().int().min(1000).max(2100).nullable(), isrc: z.string().regex(/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/, 'Twelve characters, for example CZA012400001').nullable(), composer: text(500), publisher: text(300),
   category: text(100), folder: z.string().regex(/^[^\\\0<>"|?*]{0,300}$/).refine(f => !/(^|\/)\.\.?(\/|$)|^\/|\/$|\/\//.test(f), 'Use the form Folder/Subfolder'), cueIn: z.number().min(0).nullable(), cueOut: z.number().min(0).nullable(), gainDb: z.number().min(-30).max(30), weight: z.number().min(0.1).max(10), onDemand: z.boolean(), custom: z.record(z.string().max(50), z.string().max(500)),
+  fadeIn: z.number().min(0).max(15).nullable(), fadeOut: z.number().min(0).max(15).nullable(), overlap: z.number().min(0).max(15).nullable(),
 }).partial()
 const ProgrammeBody = z.object({
   title: z.string().trim().min(1).max(200), description: text(4000).default(null), host: text(200).default(null), artworkUrl: z.url({ protocol: /^https?$/ }).max(1000).nullable().default(null), color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().default(null),
@@ -37,10 +43,11 @@ const ProgrammeBody = z.object({
   if (p.days.length && p.date) c.addIssue({ code: 'custom', path: ['date'], message: 'Choose either the days or a date' })
   if (p.kind !== 'info' && !p.refId) c.addIssue({ code: 'custom', path: ['refId'], message: { playlist: 'Choose a playlist', source: 'Choose a source', live: 'Choose a presenter' }[p.kind] })
 })
-const DjBody = z.object({ name: z.string().trim().min(1).max(100), username: z.string().regex(/^[^\s:]{1,60}$/).optional(), password: z.string().min(8).max(200).optional(), enabled: z.boolean().default(true), windows: z.array(z.object({ days: Days.min(1), from: Clock, to: Clock })).max(50).default([]), onlySchedule: z.boolean().default(false), record: z.boolean().default(false) })
+const DjBody = z.object({ name: z.string().trim().min(1).max(100), username: z.string().regex(/^[^\s:]{1,60}$/).optional(), password: z.string().min(8).max(200).optional(), enabled: z.boolean().default(true), windows: z.array(z.object({ days: Days.min(1), from: Clock, to: Clock })).max(50).default([]), onlySchedule: z.boolean().default(false), record: z.boolean().default(false),
+  /** How long recordings of the entries are kept, null = for ever. */ keepDays: z.number().int().min(1).max(3650).nullable().optional(), /** Songs of the station may be used in the web studio. */ library: z.boolean().optional() })
 /** `auto` marks what the server has planned on its own. */
 const programmeView = (p: Row) => ({ id: p.id, auto: false as boolean, ...(p.data as Programme) })
-const playlistView = (p: Row, music: Row[]) => { const t = playlistTracks(p, music); return { id: p.id, name: p.name, enabled: p.enabled, ...p.data, trackCount: t.length, seconds: Math.round(t.reduce((n, m) => n + (m.meta.seconds ?? 0), 0)) } }
+const playlistView = (p: Row, music: Row[], all: Row[]) => { const t = playlistTracks(p, music, all); return { id: p.id, name: p.name, enabled: p.enabled, members: [], ...p.data, trackCount: t.length, seconds: Math.round(t.reduce((n, m) => n + (m.meta.seconds ?? 0), 0)) } }
 
 export const zoneOf = async (st: Row) => (st.data.timezone as string) || (await settings()).timezone
 export async function programmeOf(st: Row, from: Date, to: Date): Promise<Occurrence[]> { return occurrences(await q('select * from programmes where station_id=$1', [st.id]), from, to, await zoneOf(st)) }
@@ -48,15 +55,18 @@ export async function programmeOf(st: Row, from: Date, to: Date): Promise<Occurr
 export default async function (app: App) {
   const ask = (req: FastifyRequest) => stationOf(req, (req.params as { id: string }).id), changed = (st: Row) => touchNode(st.node_id)
   const music = (st: Row) => q("select * from media_files where station_id=$1 and kind='music' order by lower(meta->>'artist'), lower(coalesce(meta->>'title',name))", [st.id])
+  const lists = (st: Row) => q('select * from playlists where station_id=$1 order by position, created_at', [st.id])
+  /** A song for lists, without the points for drawing. */
+  const brief = (m: Row, st: Row) => { const { points: _p, ...x } = songView(m) as Row; return { ...x, artworkUrl: artworkUrl(st.slug, m) } as Row }
   const songOf = async (st: Row, id: string) => { const m = await one("select * from media_files where id=$1 and station_id=$2 and kind='music'", [id, st.id]); if (!m) throw notFound(); return m }
   const File = Id.extend({ fileId: z.uuid() })
 
   // ---- library --------------------------------------------------------------------------------------
-  app.get('/stations/:id/library', { ...R, schema: { params: Id, querystring: Paging.extend({ search: z.string().max(100).optional(), category: z.string().max(100).optional(), folder: z.string().max(300).optional(), playlistId: z.uuid().optional(), missing: z.enum(['artist', 'isrc', 'composer', 'category']).optional(), sort: z.enum(['artist', 'title', 'created', 'seconds']).default('artist') }) } }, async req => {
-    const st = await ask(req), f = req.query, p = f.playlistId ? await playlistOf(st, f.playlistId) : null, ids = p && playlistTracks(p, await music(st)).map(m => m.id)
+  app.get('/stations/:id/library', { ...R, schema: { params: Id, querystring: Paging.extend({ search: z.string().max(100).optional(), category: z.string().max(100).optional(), folder: z.string().max(300).optional(), playlistId: z.uuid().optional(), missing: z.enum(['artist', 'isrc', 'composer', 'category']).optional(), check: z.enum(['duplicates', 'unassigned', 'unreadable']).optional(), sort: z.enum(['artist', 'title', 'created', 'seconds']).default('artist') }) } }, async req => {
+    const st = await ask(req), f = req.query, p = f.playlistId ? await playlistOf(st, f.playlistId) : null, all = p || f.check ? await music(st) : [], bad = f.check && review(all, await lists(st)), found = bad && (f.check === 'duplicates' ? bad.duplicates.flatMap(d => d.songs) : bad[f.check!]).map(m => m.id), mine = p && playlistTracks(p, all, await lists(st)).map(m => m.id), ids = found && mine ? found.filter(i => mine.includes(i)) : found || mine
     const r = await page(f, "media_files where station_id=$1 and kind='music' and ($2::text is null or concat_ws(' ',name,meta->>'artist',meta->>'title',meta->>'album') ilike '%'||$2||'%') and ($3::text is null or meta->>'category'=$3) and ($4::text is null or coalesce(meta->>'folder','')=$4) and ($5::uuid[] is null or id=any($5)) and ($6::text is null or coalesce(meta->>$6,'')='')",
-      { artist: "lower(meta->>'artist') nulls last, lower(coalesce(meta->>'title',name))", title: "lower(coalesce(meta->>'title',name))", created: 'created_at desc', seconds: "(meta->>'seconds')::float8 desc nulls last" }[f.sort], [st.id, f.search || null, f.category ?? null, f.folder ?? null, ids, f.missing ?? null], songView)
-    return { ...r, items: r.items.map(i => { const { points: _p, ...x } = i as Row; return x }) }
+      { artist: "lower(meta->>'artist') nulls last, lower(coalesce(meta->>'title',name))", title: "lower(coalesce(meta->>'title',name))", created: 'created_at desc', seconds: "(meta->>'seconds')::float8 desc nulls last" }[f.sort], [st.id, f.search || null, f.category ?? null, f.folder ?? null, ids, f.missing ?? null], m => brief(m, st))
+    return r
   })
   app.get('/stations/:id/library/folders', { ...R, schema: { params: Id } }, async req => {
     const m = await music(await ask(req)), count = (k: string) => [...Map.groupBy(m, x => (x.meta[k] ?? '') as string)].filter(([n]) => n || k === 'folder').map(([name, l]) => ({ name, count: l.length })).sort((a, b) => a.name.localeCompare(b.name))
@@ -78,6 +88,48 @@ export default async function (app: App) {
     rep.code(201)
     return songView(m)
   })
+  // ---- what needs attention ----
+  app.get('/stations/:id/library/check', { ...R, schema: { params: Id } }, async req => {
+    const st = await ask(req), r = review(await music(st), await lists(st)), show = (m: Row) => brief(m, st), first = (l: Row[]) => l.slice(0, 200).map(show)
+    return { counts: { duplicates: r.duplicates.length, unassigned: r.unassigned.length, unreadable: r.unreadable.length }, duplicates: r.duplicates.slice(0, 200).map(d => ({ reason: d.reason, songs: d.songs.map(show) })), unassigned: first(r.unassigned), unreadable: r.unreadable.slice(0, 200).map(m => ({ ...show(m), error: m.meta.failed as string })) }
+  })
+  /** One copy stays and takes over the places of the others. */
+  app.post('/stations/:id/library/merge', { ...W, schema: { params: Id, body: z.object({ keepId: z.uuid(), removeIds: z.array(z.uuid()).min(1).max(100) }) } }, async req => {
+    const st = await ask(req), keep = await songOf(st, req.body.keepId), gone = [...new Set(req.body.removeIds)].filter(i => i !== keep.id)
+    for (const id of gone) await songOf(st, id)
+    await tx(async c => {
+      for (const p of (await c.query('select * from playlists where station_id=$1 for update', [st.id])).rows) if (p.data.fileIds.some((i: string) => gone.includes(i))) await c.query('update playlists set data=$2 where id=$1', [p.id, JSON.stringify({ ...p.data, fileIds: [...new Set(p.data.fileIds.map((i: string) => gone.includes(i) ? keep.id : i))] })])
+      for (const s of (await c.query("select * from sources where station_id=$1 and data->'playlist'->'fileIds' ?| $2 for update", [st.id, gone])).rows) await c.query('update sources set data=$2 where id=$1', [s.id, JSON.stringify({ ...s.data, playlist: { ...s.data.playlist, fileIds: [...new Set(s.data.playlist.fileIds.map((i: string) => gone.includes(i) ? keep.id : i))] } })])
+      await c.query('update voice_tracks set before_file_id=case when before_file_id=any($2) then $1 else before_file_id end, after_file_id=case when after_file_id=any($2) then $1 else after_file_id end where before_file_id=any($2) or after_file_id=any($2)', [keep.id, gone])
+      await c.query('update song_requests set file_id=$1 where file_id=any($2)', [keep.id, gone]); await c.query('update tracks set file_id=$1 where station_id=$3 and file_id=any($2)', [keep.id, gone, st.id])
+    })
+    for (const id of gone) await drop(st, id)
+    await changed(st); await audit(req, 'media-merge', `${st.name}: ${keep.name}`, { removed: gone.length })
+    return { removed: gone.length }
+  })
+  /** Tries a song that could not be read once more. */
+  app.post('/stations/:id/library/:fileId/check', { ...W, schema: { params: File } }, async req => {
+    const st = await ask(req), m = await songOf(st, req.params.fileId)
+    try { await analyse(st, m, true) } catch (e) { if ((e as Error).message === DAMAGED) await q("update media_files set meta=meta||jsonb_build_object('failed',$2::text) where id=$1", [m.id, DAMAGED]); throw new ApiError(409, 'unreadable', (e as Error).message) }
+    await changed(st)
+    return brief(await songOf(st, m.id), st)
+  })
+  // ---- picture of a song ----
+  app.post('/stations/:id/library/:fileId/artwork', { ...W, schema: { params: File } }, async req => {
+    const st = await ask(req), m = await songOf(st, req.params.fileId), f = await req.file({ limits: { fileSize: 10 << 20 } })
+    if (!f || !/^image\/(png|jpeg|webp)$/.test(f.mimetype)) throw invalid('file', 'unsupported_type', 'Send JPEG, PNG or WebP')
+    const b = await f.toBuffer().catch(() => { throw invalid('file', 'too_large', 'The picture is larger than 10 MB') }), sha = createHash('sha256').update(b).digest('hex')
+    await storeImage(sha, b)
+    const meta = { ...m.meta, artworkImage: sha, embeddedArtwork: m.meta.embeddedArtwork ?? !!m.meta.hasArtwork, hasArtwork: true }
+    await q('update media_files set meta=$2 where id=$1', [m.id, JSON.stringify(meta)]); await audit(req, 'artwork-update', `${st.name}: ${m.name}`)
+    return { artworkUrl: artworkUrl(st.slug, { id: m.id, meta }), hasArtwork: true, ownArtwork: true }
+  })
+  /** Back to the picture in the file, if there is one. */
+  app.delete('/stations/:id/library/:fileId/artwork', { ...W, schema: { params: File } }, async req => {
+    const st = await ask(req), m = await songOf(st, req.params.fileId), { artworkImage, embeddedArtwork, ...rest } = m.meta, meta = artworkImage ? { ...rest, hasArtwork: !!embeddedArtwork } : m.meta
+    if (artworkImage) { await q('update media_files set meta=$2 where id=$1', [m.id, JSON.stringify(meta)]); await audit(req, 'artwork-delete', `${st.name}: ${m.name}`) }
+    return { artworkUrl: artworkUrl(st.slug, { id: m.id, meta }), hasArtwork: !!meta.hasArtwork, ownArtwork: false }
+  })
   const patch = async (st: Row, id: string, b: z.infer<typeof SongBody>) => {
     const m = await songOf(st, id), meta = { ...m.meta, ...b }
     if (meta.cueIn != null && meta.cueOut != null && meta.cueOut <= meta.cueIn) throw invalid('cueOut', 'range', 'The end must be after the start')
@@ -88,7 +140,7 @@ export default async function (app: App) {
     const st = await ask(req), b = req.body
     if (b.delete) { for (const id of b.ids) await drop(st, id); await audit(req, 'media-delete', st.name, { files: b.ids.length }) }
     else if (b.set) for (const id of b.ids) await patch(st, id, b.set)
-    if (b.addToPlaylistId && !b.delete) { const p = await playlistOf(st, b.addToPlaylistId); await q('update playlists set data=$2 where id=$1', [p.id, JSON.stringify({ ...p.data, fileIds: [...new Set([...p.data.fileIds, ...b.ids])] })]) }
+    if (b.addToPlaylistId && !b.delete) { const p = await playlistOf(st, b.addToPlaylistId); if (p.data.members?.length) throw invalid('addToPlaylistId', 'group', 'A group has no songs of its own. Add them to one of its playlists'); await q('update playlists set data=$2 where id=$1', [p.id, JSON.stringify({ ...p.data, fileIds: [...new Set([...p.data.fileIds, ...b.ids])] })]) }
     await changed(st)
     return { changed: b.ids.length }
   })
@@ -120,25 +172,40 @@ export default async function (app: App) {
   const playlistOf = async (st: Row, id: string) => { const p = await one('select * from playlists where id=$1 and station_id=$2', [id, st.id]); if (!p) throw notFound(); return p }
   const Pl = Id.extend({ playlistId: z.uuid() })
   const known = async (st: Row, ids: string[]) => { if (!ids.length) return; const n = (await one("select count(*) n from media_files where station_id=$1 and kind='music' and id=any($2)", [st.id, ids]))!.n; if (n !== new Set(ids).size) throw invalid('fileIds', 'not_found', 'Some of the songs do not exist') }
-  app.get('/stations/:id/playlists', { ...R, schema: { params: Id } }, async req => { const st = await ask(req), m = await music(st); return (await q('select * from playlists where station_id=$1 order by position, created_at', [st.id])).map(p => playlistView(p, m)) })
+  /** A group may contain groups, but never itself. */
+  const grouped = async (st: Row, own: string | null, d: { members?: { playlistId: string }[]; fileIds: string[]; categories: string[]; folders: string[] }) => {
+    if (!d.members?.length) { delete d.members; return }
+    const all = await lists(st)
+    const depth = (id: string, way: string[]): number => {
+      if (way.includes(id)) throw invalid('members', 'circular', 'A group must not contain itself')
+      const p = all.find(x => x.id === id); if (!p) throw invalid('members', 'not_found', 'Some of the playlists do not exist')
+      return 1 + Math.max(0, ...((p.data.members ?? []) as { playlistId: string }[]).map(m => depth(m.playlistId, [...way, id])))
+    }
+    if (Math.max(...d.members.map(m => depth(m.playlistId, own ? [own] : []))) > 5) throw invalid('members', 'too_deep', 'Groups can be at most five levels deep')
+    d.fileIds = []; d.categories = []; d.folders = []
+  }
+  app.get('/stations/:id/playlists', { ...R, schema: { params: Id } }, async req => { const st = await ask(req), m = await music(st); return (await lists(st)).map((p, _i, all) => playlistView(p, m, all)) })
   app.post('/stations/:id/playlists', { ...W, schema: { params: Id, body: PlaylistBody } }, async (req, rep) => {
     const st = await ask(req), { name, enabled, ...d } = req.body
-    await known(st, d.fileIds)
+    await known(st, d.fileIds); await grouped(st, null, d)
     const p = (await one('insert into playlists(station_id,name,enabled,data,position) values ($1,$2,$3,$4,(select coalesce(max(position),0)+1 from playlists where station_id=$1)) returning *', [st.id, name, enabled, JSON.stringify(d)]))!
     await changed(st); await audit(req, 'playlist-create', `${st.name}: ${name}`)
     rep.code(201)
-    return playlistView(p, await music(st))
+    return playlistView(p, await music(st), await lists(st))
   })
   app.put('/stations/:id/playlists/:playlistId', { ...W, schema: { params: Pl, body: PlaylistBody } }, async req => {
     const st = await ask(req), old = await playlistOf(st, req.params.playlistId), { name, enabled, ...d } = req.body
-    await known(st, d.fileIds)
+    d.members ??= old.data.members
+    await known(st, d.fileIds); await grouped(st, old.id, d)
     const p = (await one('update playlists set name=$2,enabled=$3,data=$4 where id=$1 returning *', [old.id, name, enabled, JSON.stringify(d)]))!
     await changed(st); await audit(req, 'playlist-update', `${st.name}: ${name}`)
-    return playlistView(p, await music(st))
+    return playlistView(p, await music(st), await lists(st))
   })
   app.delete('/stations/:id/playlists/:playlistId', { ...W, schema: { params: Pl } }, async (req, rep) => {
     const st = await ask(req), p = await playlistOf(st, req.params.playlistId), used = (await q('select data from programmes where station_id=$1', [st.id])).find(x => x.data.kind === 'playlist' && x.data.refId === p.id)
     if (used) throw conflict('id', `The playlist is used by the programme ${used.data.title}`)
+    const group = (await lists(st)).find(x => x.data.members?.some((m: Row) => m.playlistId === p.id))
+    if (group) throw conflict('id', `The playlist is a part of the group ${group.name}`)
     await q('delete from playlists where id=$1', [p.id])
     await changed(st); await audit(req, 'playlist-delete', `${st.name}: ${p.name}`)
     rep.code(204)
@@ -149,7 +216,7 @@ export default async function (app: App) {
     const p = (await one('insert into playlists(station_id,name,data,position) values ($1,$2,$3,(select coalesce(max(position),0)+1 from playlists where station_id=$1)) returning *', [st.id, req.body.name, JSON.stringify({ ...PlaylistBody.parse({ name: 'x', order: 'sequential', fileIds: r.ids }), name: undefined, enabled: undefined })]))!
     await changed(st); await audit(req, 'playlist-create', `${st.name}: ${p.name}`)
     rep.code(201)
-    return { found: r.ids.length, missing: r.missing, playlist: playlistView(p, await music(st)) }
+    return { found: r.ids.length, missing: r.missing, playlist: playlistView(p, await music(st), []) }
   })
 
   // ---- queue ------------------------------------------------------------------------------------------------
@@ -217,14 +284,14 @@ export default async function (app: App) {
   // A presenter is a source with its own address, name and password, allowed only at agreed times.
   const DjId = Id.extend({ djId: z.uuid() })
   const djOf = async (st: Row, id: string) => { const s = await one("select * from sources where id=$1 and station_id=$2 and jsonb_typeof(data->'dj')='object'", [id, st.id]); if (!s) throw notFound(); return s }
-  const djView = (s: Row, st: Row) => ({ id: s.id, name: s.data.dj.displayName, username: s.data.username, mountName: s.data.mountName, enabled: s.enabled, windows: s.data.dj.windows, onlySchedule: s.data.dj.onlySchedule, record: s.data.dj.record, live: stationReport(st.node_id, st.id)?.sources[s.id]?.up ?? false })
+  const djView = (s: Row, st: Row) => ({ id: s.id, name: s.data.dj.displayName, username: s.data.username, mountName: s.data.mountName, enabled: s.enabled, windows: s.data.dj.windows, onlySchedule: s.data.dj.onlySchedule, record: s.data.dj.record, keepDays: (s.data.dj.keepDays === undefined ? 90 : s.data.dj.keepDays) as number | null, library: !!s.data.dj.library, live: stationReport(st.node_id, st.id)?.sources[s.id]?.up ?? false })
   app.get('/stations/:id/djs', { ...SR, schema: { params: Id } }, async req => { const st = await ask(req); return (await q("select * from sources where station_id=$1 and jsonb_typeof(data->'dj')='object' order by data->'dj'->>'displayName'", [st.id])).map(s => djView(s, st)) })
   app.post('/stations/:id/djs', { ...SW, schema: { params: Id, body: DjBody } }, async (req, rep) => {
     const st = await ask(req), b = req.body, password = b.password ?? randomPassword(), short = b.name.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').toLowerCase().replace(/^-|-$/g, '') || 'dj', username = b.username ?? short
     const s = (await tx(async c => {
       // Presenters come before every other source, so a live entry takes over at once.
       await c.query('update sources set priority=least(100,priority+1) where station_id=$1', [st.id])
-      return (await c.query('insert into sources(station_id,priority,enabled,data,password_enc) values ($1,1,$2,$3,$4) returning *', [st.id, b.enabled, JSON.stringify({ name: b.name, kind: 'push', url: null, mountName: `/live-${st.slug}-${short}-${Math.random().toString(36).slice(2, 6)}`, username, allowLegacyShoutcast: false, playlist: null, stationSourceId: null, connectTimeout: 10, silenceThresholdDb: -50, silenceSeconds: 20, recoverySeconds: 0, demux: false, matchLufs: null, autodj: null, dj: { displayName: b.name, windows: b.windows, onlySchedule: b.onlySchedule, record: b.record } }), encrypt(password)])).rows[0]
+      return (await c.query('insert into sources(station_id,priority,enabled,data,password_enc) values ($1,1,$2,$3,$4) returning *', [st.id, b.enabled, JSON.stringify({ name: b.name, kind: 'push', url: null, mountName: `/live-${st.slug}-${short}-${Math.random().toString(36).slice(2, 6)}`, username, allowLegacyShoutcast: false, playlist: null, stationSourceId: null, connectTimeout: 10, silenceThresholdDb: -50, silenceSeconds: 20, recoverySeconds: 0, demux: false, matchLufs: null, autodj: null, dj: { displayName: b.name, windows: b.windows, onlySchedule: b.onlySchedule, record: b.record, keepDays: b.keepDays === undefined ? 90 : b.keepDays, library: b.library ?? true } }), encrypt(password)])).rows[0]
     }))!
     // Routes chosen by hand would leave the new presenter out.
     const routes = (st.routing.routes ?? []) as Row[]
@@ -233,12 +300,16 @@ export default async function (app: App) {
     rep.code(201)
     return { ...djView(s, st), password }
   })
-  app.put('/stations/:id/djs/:djId', { ...SW, schema: { params: DjId, body: DjBody } }, async req => { const st = await ask(req), s = await djOf(st, req.params.djId), b = req.body, n = (await one('update sources set enabled=$2,data=$3,password_enc=coalesce($4,password_enc) where id=$1 returning *', [s.id, b.enabled, JSON.stringify({ ...s.data, name: b.name, username: b.username ?? s.data.username, dj: { displayName: b.name, windows: b.windows, onlySchedule: b.onlySchedule, record: b.record } }), b.password ? encrypt(b.password) : null]))!; await changed(st); await audit(req, 'dj-update', `${st.name}: ${b.name}`); return djView(n, st) })
+  app.put('/stations/:id/djs/:djId', { ...SW, schema: { params: DjId, body: DjBody } }, async req => { const st = await ask(req), s = await djOf(st, req.params.djId), b = req.body, n = (await one('update sources set enabled=$2,data=$3,password_enc=coalesce($4,password_enc) where id=$1 returning *', [s.id, b.enabled, JSON.stringify({ ...s.data, name: b.name, username: b.username ?? s.data.username, dj: { displayName: b.name, windows: b.windows, onlySchedule: b.onlySchedule, record: b.record, keepDays: b.keepDays === undefined ? s.data.dj.keepDays : b.keepDays, library: b.library ?? s.data.dj.library } }), b.password ? encrypt(b.password) : null]))!; if (b.keepDays !== undefined) await keepTakes(st.id, s.id, b.keepDays); await changed(st); await audit(req, 'dj-update', `${st.name}: ${b.name}`); return djView(n, st) })
   app.delete('/stations/:id/djs/:djId', { ...SW, schema: { params: DjId } }, async (req, rep) => { const st = await ask(req), s = await djOf(st, req.params.djId); await q('delete from sources where id=$1', [s.id]); await q("update stations set routing=jsonb_set(routing,'{routes}',$2) where id=$1", [st.id, JSON.stringify((st.routing.routes ?? []).filter((r: Row) => r.sourceId !== s.id))]); await changed(st); await audit(req, 'dj-delete', `${st.name}: ${s.data.name}`); rep.code(204) })
   app.get('/stations/:id/dj-sessions', { ...SR, schema: { params: Id, querystring: Paging } }, async req => {
     const st = await ask(req)
-    return page(req.query, "source_connections c join sources s on s.id=c.source_id where s.station_id=$1 and jsonb_typeof(s.data->'dj')='object'", 'c.id desc', [st.id], r => ({ id: String(r.id), djId: r.source_id, name: r.data.dj.displayName, from: r.connected_at, to: r.disconnected_at, recorded: r.recorded }), "c.*, s.data, exists (select 1 from archive_segments a where a.station_id=s.station_id and a.point='output' and a.started_at<coalesce(c.disconnected_at,now()) and a.ended_at>c.connected_at) recorded")
+    return page(req.query, "source_connections c join sources s on s.id=c.source_id where s.station_id=$1 and jsonb_typeof(s.data->'dj')='object'", 'c.id desc', [st.id], r => ({ id: String(r.id), djId: r.source_id, name: r.data.dj.displayName, from: r.connected_at, to: r.disconnected_at, recorded: r.recorded || !!r.takes, recordings: ((r.takes ?? []) as Row[]).map(c => takeView({ ...c, from_at: new Date(c.from_at), to_at: new Date(c.to_at) })) }), "c.*, s.data, (select json_agg(k order by k.from_at) from clips k where k.station_id=s.station_id and k.kind='session' and k.status='ready' and k.point=s.id::text and k.from_at<coalesce(c.disconnected_at,now())+interval '5 seconds' and k.to_at>c.connected_at+interval '2 seconds') takes, exists (select 1 from archive_segments a where a.station_id=s.station_id and a.point='output' and a.started_at<coalesce(c.disconnected_at,now()) and a.ended_at>c.connected_at) recorded")
   })
+
+  /** Recordings of the entries themselves, without what else was on air. */
+  app.get('/stations/:id/dj-recordings', { config: { perm: 'archive:read' }, schema: { params: Id, querystring: Paging.extend({ djId: z.uuid().optional() }) } }, async req => page(req.query, `${TAKES} and ($2::text is null or point=$2)`, 'from_at desc', [(await ask(req)).id, req.query.djId ?? null], takeView))
+  app.delete('/stations/:id/dj-recordings/:recordingId', { ...SW, schema: { params: Id.extend({ recordingId: z.uuid() }) } }, async (req, rep) => { const st = await ask(req), c = await one("select name from clips where id=$1 and station_id=$2 and kind='session'", [req.params.recordingId, st.id]); if (!c) throw notFound(); await dropTake(st.id, req.params.recordingId); await audit(req, 'dj-recording-delete', `${st.name}: ${c.name}`); rep.code(204) })
 
   // ---- SFTP ----------------------------------------------------------------------------------------------------------------
   const sftpView = (u: Row) => ({ id: u.id, username: u.username, hasPassword: !!u.password_hash, publicKey: u.public_key, enabled: u.enabled, lastLoginAt: u.last_login_at, host: env.publicHost || null, port: env.sftpPublicPort, reachable: env.sftpPort > 0 && env.sftpOpen })

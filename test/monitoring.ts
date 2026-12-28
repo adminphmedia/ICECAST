@@ -1,21 +1,21 @@
 // Monitoring, incidents, notifications and archive on a real broadcast: node test/monitoring.ts (takes about four minutes).
 import { createServer } from 'node:http'
 import { createServer as tcp } from 'node:net'
-import { API, api, check, finish, ICE, setToken, sleep, stopStudio, studio, token, until } from './lib.ts'
+import { API, api, check, finish, HOOKS, ICE, setToken, sleep, stopStudio, studio, token, until } from './lib.ts'
 
 setToken((await api('POST', '/auth/login', { username: 'admin', password: process.env.ADMIN_PASSWORD ?? 'tajneheslo1' }, { token: '' })).token)
 await until('node is online', 20_000, async () => (await api('GET', '/nodes'))[0].online)
 // Receivers of notifications.
 const hooks: any[] = [], zbx: any[] = []
 let refuse = 1
-const web = createServer((q, r) => { let b = ''; q.on('data', d => { b += d }); q.on('end', () => { if (refuse-- > 0) { r.writeHead(500); return r.end('busy') } hooks.push({ headers: q.headers, body: JSON.parse(b) }); r.end('ok') }) }).listen(18099, '127.0.0.1')
-const zs = tcp(s => { s.once('data', d => { zbx.push(JSON.parse(d.subarray(13).toString())); const j = Buffer.from('{"response":"success","info":"processed: 1; failed: 0; total: 1"}'), h = Buffer.alloc(13); h.write('ZBXD\x01', 'latin1'); h.writeUInt32LE(j.length, 5); s.end(Buffer.concat([h, j])) }) }).listen(18051, '127.0.0.1')
+const web = createServer((q, r) => { let b = ''; q.on('data', d => { b += d }); q.on('end', () => { if (refuse-- > 0) { r.writeHead(500); return r.end('busy') } hooks.push({ headers: q.headers, body: JSON.parse(b) }); r.end('ok') }) }).listen(18099)
+const zs = tcp(s => { s.once('data', d => { zbx.push(JSON.parse(d.subarray(13).toString())); const j = Buffer.from('{"response":"success","info":"processed: 1; failed: 0; total: 1"}'), h = Buffer.alloc(13); h.write('ZBXD\x01', 'latin1'); h.writeUInt32LE(j.length, 5); s.end(Buffer.concat([h, j])) }) }).listen(18051)
 
 const slug = 'mon-' + Date.now().toString(36), profiles = Object.fromEntries((await api('GET', '/encoder-profiles')).map((p: any) => [p.name, p.id]))
 const st = await api('POST', '/stations', { name: 'Monitor', slug }), S = `/stations/${st.id}`
 const src = (name: string, priority: number) => api('POST', `${S}/sources`, { name, kind: 'push', priority, recoverySeconds: 2, silenceSeconds: 60 })
 const a = await src('Studio', 1), b = await src('Záloha', 2), out = await api('POST', `${S}/outputs`, { name: 'MP3', type: 'icecast', mountName: `/${slug}.mp3`, profileId: profiles['MP3 128 stereo'] })
-const hook = await api('POST', '/notification-channels', { name: 'Webhook', type: 'webhook', config: { url: 'http://127.0.0.1:18099/x', secret: 'tajne' } }), zab = await api('POST', '/notification-channels', { name: 'Zabbix', type: 'zabbix', language: 'en', config: { host: '127.0.0.1', port: 18051, hostName: 'orca', itemKey: 'orca.incident' } })
+const hook = await api('POST', '/notification-channels', { name: 'Webhook', type: 'webhook', config: { url: `${HOOKS}:18099/x`, secret: 'tajne' } }), zab = await api('POST', '/notification-channels', { name: 'Zabbix', type: 'zabbix', language: 'en', config: { host: new URL(HOOKS).hostname, port: 18051, hostName: 'orca', itemKey: 'orca.incident' } })
 check('secrets are hidden', hook.config.secret === '********')
 check('test message', (await api('POST', `/notification-channels/${zab.id}/test`)).ok && zbx.length === 1, zbx[0]?.data)
 check('failed test is explained', (await api('POST', `/notification-channels/${hook.id}/test`)).error?.includes('500'))

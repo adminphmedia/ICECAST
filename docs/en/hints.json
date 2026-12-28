@@ -716,7 +716,7 @@
   "how": "The broadcasting server chooses the songs, so it plays without a studio and without the administration. The kind of a playlist says when its songs come.",
   "steps": [
    "Upload songs to the library.",
-   "Create a playlist and choose its kind.",
+   "Create a playlist, or a group of playlists in an exact order.",
    "Add an AutoDJ source to the station.",
    "Check the preview of the next songs."
   ],
@@ -831,7 +831,7 @@
   "steps": [
    "Upload files to a folder.",
    "Fill in missing composers and ISRC.",
-   "Put songs into categories."
+   "Go through the Check: duplicates, songs not assigned and unreadable ones."
   ],
   "docSlug": "autodj"
  },
@@ -876,7 +876,7 @@
   "steps": [
    "Create a presenter.",
    "Give them the address, name and password.",
-   "Set the allowed times."
+   "Set the allowed times and whether entries are recorded."
   ],
   "docSlug": "program"
  },
@@ -921,7 +921,7 @@
   "steps": [
    "Turn on recording of the station.",
    "Create a podcast and confirm the rights.",
-   "Assign it to a programme in the schedule.",
+   "Assign it to a programme in the schedule, or upload your own episode.",
    "Register the feed with Spotify and Apple."
   ],
   "docSlug": "podcasty"
@@ -1138,7 +1138,7 @@
   "how": "The sound goes to the chosen source of the station. Its priority decides whether it gets on air.",
   "steps": [
    "Choose the source and allow the microphone.",
-   "Set the volume.",
+   "Set the volume and prepare the songs you want to play.",
    "Press Go live and wait for On air."
   ],
   "docSlug": "studio"

@@ -239,6 +239,12 @@ create table phone_calls (id text primary key, number text, station_id uuid refe
 create index on phone_calls (started_at);
 create table settlements (id uuid primary key default gen_random_uuid(), partner text not null, month date not null, number text not null unique, amount numeric(14,2) not null, lines jsonb not null, closed_at timestamptz not null default now(), closed_by text not null, paid_on date, reference text not null default '', sent_at timestamptz, unique (partner, month));
 `,
+  // Recordings of presenters, uploaded and planned episodes, checks of the library.
+  `
+create index on clips (station_id, point, from_at) where kind='session';
+create index on episodes ((data->>'publishAt')) where status='scheduled';
+create index on media_files (station_id, sha256);
+`,
 ]
 
 export async function migrate(): Promise<void> {

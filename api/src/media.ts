@@ -22,14 +22,14 @@ function looksLikeAudio(b: Buffer): boolean {
 type Incoming = Pick<MultipartFile, 'filename'> & { file: Readable & { truncated?: boolean } }
 export async function storeMedia(file: Incoming, kind: string, stationId: string | null): Promise<Row> {
   const name = file.filename.replaceAll(/[/\\\0-\x1f]/g, '_').slice(-200), ext = name.split('.').pop()!.toLowerCase()
-  const type = TYPES[ext] ?? (kind === 'voicetrack' ? RECORDED[ext] : undefined)
+  const big = kind === 'episode', limit = big ? '2 GB' : '100 MB', type = TYPES[ext] ?? (kind === 'voicetrack' ? RECORDED[ext] : undefined)
   if (!type) { file.file.resume(); throw invalid('file', 'unsupported_type', `Use one of: ${Object.keys(TYPES).join(', ')}`) }
   await mkdir(`${env.dataDir}/media`, { recursive: true })
   const id = randomUUID(), tmp = `${mediaPath(id)}.part`, hash = createHash('sha256')
   let size = 0, head = Buffer.alloc(0)
   try {
     await pipeline(file.file, new Transform({ transform(c: Buffer, _e, cb) { hash.update(c); size += c.length; if (head.length < 12) head = Buffer.concat([head, c.subarray(0, 12)]); cb(null, c) } }), createWriteStream(tmp))
-    if (file.file.truncated) throw new ApiError(400, 'validation_failed', 'The file is larger than 100 MB', [{ path: 'file', code: 'too_large', message: 'The file is larger than 100 MB' }])
+    if (file.file.truncated) throw new ApiError(400, 'validation_failed', `The file is larger than ${limit}`, [{ path: 'file', code: 'too_large', message: `The file is larger than ${limit}` }])
     if (!looksLikeAudio(head)) throw invalid('file', 'not_audio', 'This is not an audio file')
     await rename(tmp, mediaPath(id))
   } finally { await rm(tmp, { force: true }) }

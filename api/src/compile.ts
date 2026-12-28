@@ -20,6 +20,8 @@ export type DesiredState = {
   maintenance: boolean
   instances: { id: string; name: string; engine: string; port: number; adminUser: string; adminPassword: string; files: Record<string, string>; publicMounts: Record<string, { stationId: string | null; codec: string | null; bitrate: number | null }> }[]
   stations: { id: string; name: string; script: string; playlists: Record<string, string[]>; media: { id: string; sha256: string; ext: string }[]; sources: Record<string, { instanceId: string; mountName: string }>; outputs: string[]; forced: { outputId: string | null; sourceId: string; untilAt: string | null }[]; monitor: MonitorTarget; recorders: RecorderTarget[]
+    /** Presenters whose entries are recorded on their own, whatever is on air. */
+    takes?: { sourceId: string; instanceId: string; port: number; mountName: string; username: string; password: string }[]
     /** What the schedule of the next days puts on air. The agent follows it on its own, also without the API. */
     plan: { from: string; to: string; sourceId: string | null; playlistId: string | null; outputIds: string[] | null }[]
     /** When presenters may broadcast, by source. */
@@ -41,14 +43,20 @@ export type DesiredState = {
   spare: { id: string; media: { id: string; sha256: string; ext: string }[] }[]
 }
 
-export type DjTrack = { id: string; ext: string; artist: string | null; title: string; seconds: number | null; cueIn: number | null; cueOut: number | null; gainDb: number; weight: number; category: string | null; folder: string; /** Never chosen as music. */ spot?: boolean }
+export type DjTrack = { id: string; ext: string; artist: string | null; title: string; seconds: number | null; cueIn: number | null; cueOut: number | null; gainDb: number; weight: number; category: string | null; folder: string; /** Never chosen as music. */ spot?: boolean
+  /** Own way of beginning and ending. `overlap` = the next song begins this many seconds before the end. */
+  fadeIn?: number; fadeOut?: number; overlap?: number; loudEnd?: number }
 export type DjPlaylist = {
   id: string; name: string; kind: 'rotation' | 'songs' | 'minutes' | 'hourly' | 'plan'; order: 'shuffle' | 'random' | 'sequential'; weight: number; everySongs: number; everyMinutes: number; atMinute: number; interrupt: boolean; music: boolean
   days: number[]; fromTime: string | null; toTime: string | null; trackIds: string[]
+  /** A group: songs come from these playlists, `songs` from each in turn. */
+  members?: { playlistId: string; songs: number }[]
   /** Advertising: plays only between these times. */
   startsAt?: string; endsAt?: string
 }
 export type DjState = { sourceId: string; timezone: string; crossfadeSeconds: number; artistMinutes: number; titleMinutes: number; playlists: DjPlaylist[]; tracks: DjTrack[]
+  /** The next song begins when the one before it gets quiet. */
+  smart?: boolean
   /** Voices recorded in advance, to be mixed between two songs. */
   voices?: { id: string; name: string; fileId: string; ext: string; cueIn: number; cueOut: number; gainDb: number; playAt: string | null; beforeFileId: string | null; afterFileId: string | null; overlapStart: number; overlapEnd: number; duckDb: number; fadeSeconds: number }[] }
 
@@ -143,7 +151,7 @@ export function stationScript(st: Row, ctx: Ctx): string {
       if (!d.playlist?.fileIds?.length) return
       L.push(`${n} = playlist(id=${liq(`in_${s.id}`)}, mode=${liq(d.playlist.mode === 'random' ? 'randomize' : 'normal')}, reload_mode="watch", ${liq(`${dir}/${s.id}.m3u`)})`)
     } else if (d.kind === 'autodj') {
-      L.push(`dj${i} = orca_dj(name=${liq(s.id)}, fade=${f(d.autodj?.crossfadeSeconds ?? 3)})`, `${n} = dj${i}.source`)
+      L.push(`dj${i} = orca_dj(name=${liq(s.id)}, fade=${f(d.autodj?.crossfadeSeconds ?? 3)}${d.autodj?.transition === 'smart' ? ', overlap=true' : ''})`, `${n} = dj${i}.source`)
       djs.push(`dj${i}`)
     } else if (joined(s)) {
       const c = { status: `${dir}/links-${s.id}.json`, latencyMs: d.linkLatencyMs ?? 2000, links: [{ url: d.url, sdp: d.sdp }, ...(d.links ?? [])].map(l => l.sdp ? { sdp: l.sdp } : /^livewire:/.test(l.url) ? { sdp: livewireSdp(l.url) } : { url: ffmpegUrl(l.url) }) }
@@ -226,10 +234,11 @@ function programme(st: Row, ctx: Ctx, sources: Row[], media: Row[]) {
     ]
   }
   const music = media.filter(m => m.station_id === st.id && m.kind === 'music'), ads = campaignsOf(st, ctx), spots = spotsOf(ads, media)
+  const own = (m: Row) => Object.fromEntries(['fadeIn', 'fadeOut', 'overlap', 'loudEnd'].filter(k => typeof m.meta[k] === 'number').map(k => [k, m.meta[k]]))
   const dj: DjState | null = auto ? {
-    sourceId: auto.id, timezone: tz, crossfadeSeconds: auto.data.autodj?.crossfadeSeconds ?? 3, artistMinutes: auto.data.autodj?.artistMinutes ?? 30, titleMinutes: auto.data.autodj?.titleMinutes ?? 120,
-    playlists: ctx.playlists.filter(p => p.station_id === st.id && p.enabled).map(p => ({ id: p.id, name: p.name, ...p.data, trackIds: playlistTracks(p, music).map(m => m.id) })).concat(ads.map(c => ({ id: c.id, name: c.name, kind: 'minutes', order: 'shuffle', weight: 1, everySongs: 0, everyMinutes: c.data.everyMinutes, atMinute: 0, interrupt: false, music: false, days: c.data.weekdays, fromTime: c.data.hours?.from ?? null, toTime: c.data.hours?.to ?? null, startsAt: c.data.from, endsAt: c.data.to, trackIds: spots.filter(m => c.data.spotIds.includes(m.id)).map(m => m.id) }))),
-    tracks: music.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: m.meta.artist ?? null, title: m.meta.title ?? m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: m.meta.weight ?? 1, category: m.meta.category ?? null, folder: m.meta.folder ?? '' })).concat(spots.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: null, title: m.meta.advertiser || m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: 1, category: null, folder: '', spot: true }) as never)),
+    sourceId: auto.id, timezone: tz, crossfadeSeconds: auto.data.autodj?.crossfadeSeconds ?? 3, artistMinutes: auto.data.autodj?.artistMinutes ?? 30, titleMinutes: auto.data.autodj?.titleMinutes ?? 120, smart: auto.data.autodj?.transition === 'smart',
+    playlists: ctx.playlists.filter(p => p.station_id === st.id && p.enabled).map(p => ({ id: p.id, name: p.name, ...p.data, trackIds: p.data.members?.length ? [] : playlistTracks(p, music).map(m => m.id) })).concat(ads.map(c => ({ id: c.id, name: c.name, kind: 'minutes', order: 'shuffle', weight: 1, everySongs: 0, everyMinutes: c.data.everyMinutes, atMinute: 0, interrupt: false, music: false, days: c.data.weekdays, fromTime: c.data.hours?.from ?? null, toTime: c.data.hours?.to ?? null, startsAt: c.data.from, endsAt: c.data.to, trackIds: spots.filter(m => c.data.spotIds.includes(m.id)).map(m => m.id) }))),
+    tracks: music.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: m.meta.artist ?? null, title: m.meta.title ?? m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: m.meta.weight ?? 1, category: m.meta.category ?? null, folder: m.meta.folder ?? '', ...own(m) })).concat(spots.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: null, title: m.meta.advertiser || m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: 1, category: null, folder: '', spot: true }) as never)),
     voices: ctx.voices.filter(v => v.station_id === st.id).flatMap(v => { const m = media.find(m => m.id === v.file_id); return m ? [{ id: v.id, name: v.name, fileId: m.id, ext: fileRef(m).ext, gainDb: m.meta.gainDb ?? 0, playAt: v.play_at?.toISOString() ?? null, beforeFileId: v.before_file_id, afterFileId: v.after_file_id, ...v.data }] : [] }),
   } : null
   return { plan, windows, dj }
@@ -237,8 +246,13 @@ function programme(st: Row, ctx: Ctx, sources: Row[], media: Row[]) {
 /** Campaigns that this station puts on air. */
 const campaignsOf = (st: Row, ctx: Ctx) => ctx.campaigns.filter(c => !c.data.stationIds.length || c.data.stationIds.includes(st.id))
 const spotsOf = (ads: Row[], media: Row[]) => media.filter(m => m.kind === 'spot' && m.meta.status === 'approved' && ads.some(c => c.data.spotIds.includes(m.id)))
-/** Chosen songs in their order, then everything from the chosen categories and folders. */
-export function playlistTracks(p: Row, music: Row[]): Row[] {
+/** Chosen songs in their order, then everything from the chosen categories and folders. A group has the songs of its playlists. */
+export function playlistTracks(p: Row, music: Row[], all: Row[] = [], seen = new Set<string>()): Row[] {
+  if (p.data.members?.length) {
+    if (seen.has(p.id)) return []
+    seen.add(p.id)
+    return [...new Set((p.data.members as { playlistId: string }[]).flatMap(m => { const l = all.find(x => x.id === m.playlistId); return l ? playlistTracks(l, music, all, seen) : [] }))]
+  }
   const own = (p.data.fileIds as string[]).map(id => music.find(m => m.id === id)).filter((m): m is Row => !!m), has = new Set(own.map(m => m.id))
   return [...own, ...music.filter(m => !has.has(m.id) && ((p.data.categories ?? []).includes(m.meta.category) || (p.data.folders ?? []).some((f: string) => m.meta.folder === f || (m.meta.folder ?? '').startsWith(`${f}/`))))]
 }
@@ -414,6 +428,7 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
     ]
     out.stations.push({
       monitor: { rules: stationRules(general, st), order: main?.profile_id ? routesFor(st, main.id, sources).map(s => s.id) : [], mount: at ? { ...at, codec: profile?.codec ?? null, bitrate: profile?.bitrateKbps ?? null, sampleRate: profile?.sampleRate ?? null, vbr: !!profile?.vbr } : null }, recorders,
+      takes: sources.filter(s => s.data.kind === 'push' && s.data.dj?.record).map(s => ({ sourceId: s.id, instanceId: ingest.id, port: portOf(ingest), mountName: s.data.mountName, username: ENGINE_USER, password: engineSecret(ingest.id) })),
       id: st.id, name: st.name, script: stationScript(st, ctx), media: files,
       playlists: Object.fromEntries(sources.filter(s => s.data.kind === 'playlist').map(s => [s.id, (s.data.playlist?.fileIds ?? []).map((id: string) => files.find(x => x.id === id)).filter(Boolean).map((x: { id: string; ext: string }) => `${NODE_DATA}/stations/${st.id}/media/${x.id}${x.ext}`)])),
       sources: Object.fromEntries(sources.filter(s => s.data.kind === 'push').map(s => [s.id, { instanceId: ctx.instances[0]!.id, mountName: s.data.mountName }])),

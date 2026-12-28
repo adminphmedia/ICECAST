@@ -716,7 +716,7 @@
   "how": "Vybírá vysílací server, takže hraje i bez studia a bez administrace. Druh playlistu určuje, kdy se jeho skladby zařadí.",
   "steps": [
    "Nahraj skladby do knihovny.",
-   "Založ playlist a zvol jeho druh.",
+   "Založ playlist, nebo skupinu playlistů v přesném pořadí.",
    "Přidej stanici zdroj AutoDJ.",
    "Zkontroluj náhled dalších skladeb."
   ],
@@ -831,7 +831,7 @@
   "steps": [
    "Nahraj soubory do složky.",
    "Doplň chybějící autory a ISRC.",
-   "Zařaď skladby do kategorií."
+   "Projdi Kontrolu: duplicity, nezařazené a nečitelné skladby."
   ],
   "docSlug": "autodj"
  },
@@ -876,7 +876,7 @@
   "steps": [
    "Založ moderátora.",
    "Předej mu adresu, jméno a heslo.",
-   "Nastav povolené časy."
+   "Nastav povolené časy a zda se vstupy nahrávají."
   ],
   "docSlug": "program"
  },
@@ -921,7 +921,7 @@
   "steps": [
    "Zapni nahrávání stanice.",
    "Založ podcast a potvrď práva.",
-   "Přiřaď ho k pořadu v programu.",
+   "Přiřaď ho k pořadu v programu, nebo nahraj vlastní epizodu.",
    "Přihlas adresu kanálu do Spotify a Apple."
   ],
   "docSlug": "podcasty"
@@ -1138,7 +1138,7 @@
   "how": "Zvuk jde na vybraný zdroj stanice. Zda se dostane do vysílání, určuje jeho priorita.",
   "steps": [
    "Vyber zdroj a povol mikrofon.",
-   "Nastav hlasitost.",
+   "Nastav hlasitost a připrav skladby, které chceš hrát.",
    "Stiskni Vysílat a počkej na Ve vysílání."
   ],
   "docSlug": "studio"

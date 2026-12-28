@@ -19,6 +19,14 @@ Hudba v podcastu potřebuje jiná práva než hudba ve vysílání. Proto musí 
 ## Kam podcast přihlásit
 Adresu kanálu `…/podcasts/{název}/feed.xml` vlož do Spotify for Creators, Apple Podcasts Connect a dalších. Přihlašuje se jednou, nové epizody si služby berou samy.
 
+## Vlastní epizoda
+Epizodu natočenou jinde nahraješ přes **Nahrát epizodu**. MP3 a M4A zůstanou beze změny, jiné formáty server převede na MP3. Soubor může mít až 2 GB. Epizoda začíná jako koncept.
+
+U každé epizody můžeš vyplnit:
+- **Sérii a číslo epizody**. Aplikace podle nich epizody řadí.
+- **Druh**: celá epizoda, upoutávka nebo bonus.
+- **Naplánovat**: den a čas, kdy se epizoda sama zveřejní.
+
 ## Epizoda z archivu
 Epizodu můžeš udělat i ručně: zvol začátek a konec v archivu.
 

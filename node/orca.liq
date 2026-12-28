@@ -65,14 +65,49 @@ def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, ~
   {source = source.available(id="avail_#{name}", s, {up()}), up = up, held = held, release = release, allowed = allowed, check = check, name = name, poor = poor, music = music, stays = stays, drops = fun () -> list.length(drops()), loudness = loudness, peaks = peaks}
 end
 
+# Joins the end of one song with the beginning of the next one. The agent may set another way for a song (liq_* values).
+def orca_join(~into, ~out, a, b) =
+  # A beginning shorter than the end waits, so that nothing of it is lost.
+  wait = source.duration(a.source) - source.duration(b.source)
+  x = fade.out(type="sin", duration=out, persist_overrides=true, initial_metadata=a.metadata, a.source)
+  y = fade.in(type="sin", duration=into, persist_overrides=true, initial_metadata=b.metadata, b.source)
+  y = if wait > 0.05 then (sequence([(blank(duration=wait):source), (y:source)]):source) else (y:source) end
+  s = (add(normalize=false, [y, (x:source)]):source)
+  s
+end
+
 # Music chosen by the agent. It always keeps the next songs in the queue.
-def orca_dj(~name, ~fade) =
+# `overlap` is needed for songs that say on their own how long they overlap, also when `fade` is 0.
+def orca_dj(~name, ~fade, ~overlap=false) =
   raw = request.queue(id="dj_#{name}", interactive=false, prefetch=1)
   q = (raw:source(audio=pcm(stereo)))
   def track(m) = orca_event("dj-track", [("source", name), ("id", m["orca_id"]), ("artist", m["artist"]), ("title", m["title"])]) end
   raw.on_track(synchronous=false, track)
+  # Fades of one song. They do not depend on how the songs overlap.
+  fade_in = ref(0.)
+  fade_out = ref(0.)
+  length = ref(0.)
+  def own(m) =
+    fade_in := float_of_string(default=0., m["orca_fade_in"])
+    fade_out := float_of_string(default=0., m["orca_fade_out"])
+    length := float_of_string(default=0., m["orca_seconds"])
+  end
+  raw.on_track(synchronous=true, own)
+  def level() =
+    if fade_in() <= 0. and fade_out() <= 0. then 1. else
+      t = raw.elapsed()
+      def shape(x) =
+        (1. - cos(3.14159265 * min(1., max(0., x)))) / 2.
+      end
+      up = if fade_in() > 0. then shape(t / fade_in()) else 1. end
+      down = if fade_out() > 0. and length() > 0. then shape((length() - t) / fade_out()) else 1. end
+      min(up, down)
+    end
+  end
+  # Without the override it would read the level of the song, which belongs to the next line.
+  q = amplify(override=null, level, q)
   q = amplify(override="liq_amplify", 1., q)
-  s = if fade > 0. then (crossfade(duration=fade + 1., fade_in=fade / 2., fade_out=fade, q):source(audio=pcm(stereo))) else (q:source(audio=pcm(stereo))) end
+  s = if fade > 0. or overlap then (cross(duration=if fade > 0. then fade + 1. else 0. end, fun (a, b) -> orca_join(into=max(0.02, fade / 2.), out=max(0.02, fade), a, b), q):source(audio=pcm(stereo))) else (q:source(audio=pcm(stereo))) end
   {source = s, push = fun (uri) -> raw.push.uri(uri), skip = raw.skip, flush = fun () -> raw.set_queue([]), length = fun () -> list.length(raw.queue()), name = name}
 end
 

@@ -13,6 +13,15 @@ A presenter signs in with the name and password from **Presenters** and needs no
 
 A recording from the browser can be saved to the library.
 
+## Music in the web studio
+You can play songs from the library of the station during a live entry. The browser mixes the music and the microphone and sends the finished sound to the server.
+
+1. Find a song and add it to the **running order**, or put it straight on one of the two players.
+2. Press **Next**. With **Automatic** on, songs follow by themselves, with the transitions from the library.
+3. Turn the microphone on and talk. **Lower the music under the voice** takes the music down while you talk and brings it back afterwards.
+
+Listeners see the title of the song change by itself. Use headphones: music from loudspeakers would get into the microphone. The option **Songs in the web studio** of a presenter says who may play songs. It is off for presenters created before version 0.7.0.
+
 ## ORCA Encoder
 A program for a computer that is always on in the studio. It needs **Node.js 22** and **ffmpeg**.
 

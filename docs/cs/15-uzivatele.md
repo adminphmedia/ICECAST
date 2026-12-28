@@ -26,3 +26,12 @@ Program se přihlašuje klíčem, ne heslem člověka.
 4. Klíč zkopíruj, zobrazí se jen jednou.
 
 **Obměnit** vytvoří nový klíč. Starý platí ještě 24 hodin, abys ho stihl v programech vyměnit. Když klíč unikl, raději ho smaž. Umělé inteligenci a dalším automatům dávej jen oprávnění ke čtení. Popis celého API je na `/api/v1/openapi.json`.
+
+## Nikdo se nedostane do administrace
+Když heslo ztratí jediný správce, pomůže příkaz přímo na serveru ve složce ORCA STREAM (obvykle `/opt/orca`):
+
+- `sudo ./reset-password.sh` vypíše správce,
+- `sudo ./reset-password.sh JMÉNO` nastaví dočasné heslo, vypne dvoufázové ověření a odhlásí všechna zařízení,
+- s `--keep-2fa` dvoufázové ověření zůstane.
+
+Po přihlášení si heslo změň. Vysílání příkaz neovlivní a v auditu po něm zůstane záznam.
