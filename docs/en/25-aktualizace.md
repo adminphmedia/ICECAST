@@ -36,5 +36,29 @@ When you make the repository private, the server needs a key for reading:
 2. Open the address it prints and paste the key. Do not allow writing.
 3. Check it with `./update.sh --check`.
 
-## The administration in Lovable
+## The administration from GitHub by itself
+The server can download the administration made in Lovable, build it and show it on its own address. You then no longer need **Publish** in Lovable.
+
+1. In Lovable, connect the project to GitHub.
+2. Add a DNS record A, for example `admin.example.org`, with the same IP address as the server.
+3. On the server, run:
+```
+sudo ./ui.sh setup admin.example.org https://github.com/owner/repository
+```
+4. For a private repository the command prints a key and the address where to paste it. Do not allow writing.
+
+The server looks at GitHub every two minutes. A change usually shows within three minutes; reload a page that is already open. Broadcasting is not affected, and the build has limited power so that broadcasting has priority.
+
+**When a new version cannot be built, the previous one keeps running.** The state is shown in **Settings → Server connection**.
+
+| Command | What it does |
+|---|---|
+| `sudo ./ui.sh` | looks for a new version now |
+| `sudo ./ui.sh --status` | shows the state and the end of the last build |
+| `sudo ./ui.sh --back` | returns to the previous version; the next change is installed by itself again |
+| `sudo ./ui.sh --off` | switches the administration on the server off |
+
+This does not update the ORCA STREAM server itself. Update that with `./update.sh` as before.
+
+## The administration only in Lovable
 Update it in Lovable with the button **Publish**. A new server also works with an older administration, so the order does not matter. Functions that one side does not know yet are simply not shown.

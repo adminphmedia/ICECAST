@@ -36,5 +36,29 @@ Když repozitář přepneš na soukromý, server potřebuje klíč pro čtení:
 2. Otevři vypsanou adresu a vlož klíč. Zápis nepovoluj.
 3. Ověř to příkazem `./update.sh --check`.
 
-## Administrace v Lovable
+## Administrace automaticky z GitHubu
+Server umí administraci z Lovable sám stáhnout, sestavit a zobrazovat na vlastní adrese. Pak už v Lovable nemusíš dávat **Publish**.
+
+1. V Lovable připoj projekt ke GitHubu.
+2. V DNS přidej záznam A, například `admin.example.org`, se stejnou IP adresou, jakou má server.
+3. Na serveru spusť:
+```
+sudo ./ui.sh setup admin.example.org https://github.com/vlastnik/repozitar
+```
+4. U soukromého repozitáře příkaz vypíše klíč a adresu, kam ho vložit. Zápis nepovoluj.
+
+Server se na GitHub dívá každé dvě minuty. Změna bývá vidět do tří minut, otevřenou stránku stačí obnovit. Vysílání se to netýká a sestavování má omezený výkon, aby vysílání mělo přednost.
+
+**Když se nová verze nepovede sestavit, běží dál předchozí.** Stav ukazuje **Nastavení → Připojení k serveru**.
+
+| Příkaz | Co udělá |
+|---|---|
+| `sudo ./ui.sh` | podívá se po nové verzi hned |
+| `sudo ./ui.sh --status` | ukáže stav a konec posledního sestavení |
+| `sudo ./ui.sh --back` | vrátí předchozí verzi, další změna se zase nasadí sama |
+| `sudo ./ui.sh --off` | vypne administraci na serveru |
+
+Server ORCA STREAM se tím sám neaktualizuje, ten dál aktualizuješ příkazem `./update.sh`.
+
+## Administrace jen v Lovable
 Tu aktualizuješ v Lovable tlačítkem **Publish**. Nový server umí pracovat i se starší administrací, takže na pořadí nezáleží. Funkce, které jedna strana ještě nezná, se jen neukážou.

@@ -7,3 +7,4 @@ archive/
 state/
 backup-copy/
 backups/
+.ui/

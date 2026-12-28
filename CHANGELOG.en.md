@@ -1,5 +1,8 @@
 # What is new
 
+## 0.7.1
+- **The administration on the server itself:** the command `sudo ./ui.sh setup` puts it on its own address, and every change on GitHub is installed by itself. A version that cannot be built is not used. Going back to an older one: `sudo ./ui.sh --back`.
+
 ## 0.7.0
 - **Presenters:** every live entry is saved as a recording of its own, without the rest of the broadcast.
 - **AutoDJ:** groups of playlists in an exact order, a fade in, fade out and overlap for every song, transitions by loudness.

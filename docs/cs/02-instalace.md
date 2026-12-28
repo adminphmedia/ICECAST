@@ -21,7 +21,7 @@ cd orca
 První údaj je doména serveru, druhý adresa administrace. Skript vytvoří soubor `.env` s náhodnými hesly, sestaví programy a spustí je. Poprvé to trvá několik minut. Nakonec vypíše **jednorázový kód** pro první přihlášení.
 
 ## První přihlášení
-1. V administraci nastav proměnnou `VITE_API_URL` na adresu serveru, například `https://stream.example.org`.
+1. V administraci nastav proměnnou `VITE_API_URL` na adresu serveru, například `https://stream.example.org`, a `VITE_DEMO` na `false`. Když administraci zobrazuje sám server (`./ui.sh setup`, kapitola Aktualizace serveru), nastaví se to samo.
 2. Otevři administraci. Protože ještě nemá správce, nabídne jeho založení.
 3. Zadej jednorázový kód, jméno a heslo.
 4. V nabídce účtu zapni dvoufázové ověření.
