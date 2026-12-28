@@ -14,5 +14,5 @@ if command -v smartctl >/dev/null 2>&1; then
     disks="$disks${disks:+,}{\"name\":\"$d\",\"model\":\"$m\",\"healthy\":${ok:-null},\"celsius\":${t:-null},\"wearPercent\":${w:-null},\"reallocatedSectors\":${r:-null}}"
   done
 fi
-containers="$(docker compose --profile web ps -aq 2>/dev/null | xargs -r docker inspect -f '{"name":"{{index .Config.Labels "com.docker.compose.service"}}","state":"{{.State.Status}}","health":{{if .State.Health}}"{{.State.Health.Status}}"{{else}}null{{end}},"startedAt":"{{.State.StartedAt}}","restarts":{{.RestartCount}}}' 2>/dev/null | paste -sd, -)"
+containers="$(docker compose --profile web --profile phone ps -aq 2>/dev/null | xargs -r docker inspect -f '{"name":"{{index .Config.Labels "com.docker.compose.service"}}","state":"{{.State.Status}}","health":{{if .State.Health}}"{{.State.Health.Status}}"{{else}}null{{end}},"startedAt":"{{.State.StartedAt}}","restarts":{{.RestartCount}}}' 2>/dev/null | paste -sd, -)"
 printf '{"checkedAt":"%s","disks":[%s],"containers":[%s]}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$disks" "$containers" > state/host.json.new && chmod 644 state/host.json.new && mv state/host.json.new state/host.json

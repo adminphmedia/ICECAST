@@ -2,9 +2,13 @@ import { randomUUID } from 'node:crypto'
 import type { DjPlaylist, DjState, DjTrack } from '../../../api/src/compile.ts'
 import { readJson, writeAtomic } from './util.ts'
 
-export type Item = { id: string; trackId: string; playlistId: string | null; artist: string | null; title: string; seconds: number; playAt: number; music: boolean; by: string | null; plan: string | null; force?: boolean }
+export type Item = { id: string; trackId: string; playlistId: string | null; artist: string | null; title: string; seconds: number; playAt: number; music: boolean; by: string | null; plan: string | null; force?: boolean
+  /** Set next to a voice: the song starts later or ends sooner, because the rest is in the mix. */
+  cueIn?: number; cueOut?: number
+  /** A recorded voice between two songs. The mix is made for exactly these neighbours. */
+  voice?: { id: string; made: string | null; file: string | null; cutBefore: number | null; cutAfter: number | null } }
 type Played = { trackId: string; playlistId: string | null; artist: string | null; at: number; music: boolean }
-type Saved = { history: Played[]; pointers: Record<string, string>; decks: Record<string, string[]>; upcoming: Item[]; now: Item | null }
+type Saved = { history: Played[]; pointers: Record<string, string>; decks: Record<string, string[]>; upcoming: Item[]; now: Item | null; /** Voices that were already put into the list. */ voices: Record<string, number> }
 type Plan = { from: string; to: string; playlistId: string | null }[]
 
 const low = (s: string | null) => (s ?? '').trim().toLowerCase()
@@ -28,15 +32,19 @@ function inTime(p: DjPlaylist, c: { day: number; minutes: number }, at: number):
 /** Chooses music for one station. Everything it needs is on this server, so it plays on without the API. */
 export class Dj {
   d: DjState; plan: Plan
-  private s: Saved; private file: string; private rnd: () => number
+  private voicesWere: DjState['voices']; private s: Saved; private file: string; private rnd: () => number
   constructor(d: DjState, plan: Plan, file: string, rnd: () => number = Math.random) {
-    this.d = d; this.plan = plan; this.file = file; this.rnd = rnd
-    this.s = { history: [], pointers: {}, decks: {}, upcoming: [], now: null, ...(file ? readJson(file, {}) : {}) }
+    this.d = d; this.plan = plan; this.file = file; this.rnd = rnd; this.voicesWere = d.voices
+    this.s = { history: [], pointers: {}, decks: {}, upcoming: [], now: null, voices: {}, ...(file ? readJson(file, {}) : {}) }
   }
   set(d: DjState, plan: Plan): void {
     const was = JSON.stringify([this.d.playlists, this.d.tracks.map(t => t.id), this.d.artistMinutes, this.d.titleMinutes, this.plan])
     this.d = d; this.plan = plan
-    if (was !== JSON.stringify([d.playlists, d.tracks.map(t => t.id), d.artistMinutes, d.titleMinutes, plan])) this.s.upcoming = this.s.upcoming.filter(i => i.by && this.track(i.trackId))
+    if (was !== JSON.stringify([d.playlists, d.tracks.map(t => t.id), d.artistMinutes, d.titleMinutes, plan])) this.s.upcoming = this.s.upcoming.filter(i => i.by && (i.voice ? d.voices?.some(v => v.id === i.voice!.id) : this.track(i.trackId)))
+    // A voice that was changed is prepared again.
+    const old = new Map((this.voicesWere ?? []).map(v => [v.id, JSON.stringify(v)]))
+    for (const v of d.voices ?? []) if (old.get(v.id) !== JSON.stringify(v)) { this.s.upcoming = this.s.upcoming.filter(i => i.voice?.id !== v.id); delete this.s.voices[v.id] }
+    this.voicesWere = d.voices; this.tidy()
   }
   private save(): void { if (this.file) writeAtomic(this.file, JSON.stringify(this.s)) }
   track(id: string): DjTrack | undefined { return this.d.tracks.find(t => t.id === id) }
@@ -101,16 +109,62 @@ export class Dj {
     const t = this.from(any, at, past)
     return t ? this.item(t, { ...any, id: null as never }, at) : null
   }
+  /** Puts recorded voices between the songs at their time. */
+  private place(now: number, missed: (id: string) => void): void {
+    for (const v of this.d.voices ?? []) {
+      if (this.s.voices[v.id]) continue
+      const want = v.playAt ? Date.parse(v.playAt) : 0, u = this.s.upcoming
+      if (want && now - want > 3600e3) { this.s.voices[v.id] = now; missed(v.id); continue }
+      const k = u.findIndex((i, n) => i.music && !i.voice && !u[n + 1]?.voice && i.playAt + i.seconds * 1000 >= want)
+      if (k < 0) continue
+      const own = (id: string | null) => { const t = id ? this.track(id) : undefined; return t && this.item(t, null, now, `voice:${v.id}`) }, a = own(v.beforeFileId), b = own(v.afterFileId)
+      if (a) u.splice(k, 1, a)
+      if (b) u.splice(k + 1, 0, b)
+      u.splice(k + 1, 0, { id: randomUUID(), trackId: v.fileId, playlistId: null, artist: null, title: v.name, seconds: v.cueOut - v.cueIn, playAt: now, music: false, by: `voice:${v.id}`, plan: null, voice: { id: v.id, made: null, file: null, cutBefore: null, cutAfter: null } })
+      this.s.voices[v.id] = now
+    }
+    for (const [id, at] of Object.entries(this.s.voices)) if (now - at > 86400e3 && !this.d.voices?.some(v => v.id === id)) delete this.s.voices[id]
+    this.tidy()
+  }
+  /** After every change of the list: a mix made for other neighbours is not valid any more, and songs get their full length back. */
+  private tidy(): void {
+    const u = this.s.upcoming
+    u.forEach((i, n) => {
+      const next = u[n + 1]?.voice, prev = u[n - 1]?.voice
+      if (i.voice) { if (i.voice.made && i.voice.made !== this.pair(n)) Object.assign(i.voice, { made: null, file: null, cutBefore: null, cutAfter: null }); return }
+      const out = next?.made && next.made === this.pair(n + 1) ? next.cutBefore : null, into = prev?.made && prev.made === this.pair(n - 1) ? prev.cutAfter : null
+      // At the very beginning of the list the voice before it was already handed over.
+      if (out !== null) i.cueOut = out; else delete i.cueOut
+      if (into !== null) i.cueIn = into; else if (n > 0 || !this.handed) delete i.cueIn
+      const t = this.track(i.trackId); if (t) i.seconds = Math.max(1, (i.cueOut ?? t.cueOut ?? t.seconds ?? 200) - (i.cueIn ?? t.cueIn ?? 0))
+    })
+  }
+  private handed = false
+  /** Neighbours of the voice at this place. The first one was already handed over to the engine, so it is not looked at. */
+  private pair(n: number): string { const u = this.s.upcoming, side = (i: Item | undefined) => i?.music && !i.voice ? i.id : '-'; return n === 0 ? u[0]!.voice!.made?.split('|')[0] + '|' + side(u[1]) : `${side(u[n - 1])}|${side(u[n + 1])}` }
+  /** The first voice that has no mix yet, with the songs around it. */
+  toMix(): { item: Item; before: DjTrack | null; after: DjTrack | null; key: string } | null {
+    const u = this.s.upcoming, n = u.findIndex(i => i.voice && !i.voice.made); if (n < 0) return null
+    const side = (i: Item | undefined) => i?.music && !i.voice ? this.track(i.trackId) ?? null : null
+    return { item: u[n]!, before: side(u[n - 1]), after: side(u[n + 1]), key: `${n ? this.pair(n).split('|')[0] : '-'}|${this.sideId(n + 1)}` }
+  }
+  private sideId(n: number): string { const i = this.s.upcoming[n]; return i?.music && !i.voice ? i.id : '-' }
+  mixed(i: Item, key: string, r: { file: string; cutBefore: number | null; cutAfter: number | null; seconds: number }): void { Object.assign(i.voice!, { made: key, file: r.file, cutBefore: r.cutBefore, cutAfter: r.cutAfter }); i.seconds = r.seconds; this.tidy(); this.save() }
   /** Keeps the list of next songs filled and their times up to date. */
-  fill(now: number, count = 6): void {
+  fill(now: number, count = 6, missed: (id: string) => void = () => {}): void {
     const plan = this.planAt(now)?.key ?? null
     // The programme has changed: what was chosen for the previous one goes away.
     if (this.s.upcoming.some(i => !i.by && i.plan !== (this.planAt(i.playAt)?.key ?? null) && (i === this.s.upcoming[0] ? i.plan !== plan : true))) this.s.upcoming = this.s.upcoming.filter(i => i.by)
     let at = this.s.now ? Math.max(now, this.s.now.playAt + this.s.now.seconds * 1000) : now
     for (const i of this.s.upcoming) { i.playAt = at; at += i.seconds * 1000 }
     while (this.s.upcoming.length < count) { const i = this.pick(at); if (!i) break; this.s.upcoming.push(i); at += i.seconds * 1000 }
+    this.place(now, missed)
   }
-  take(): Item | null { const i = this.s.upcoming.shift() ?? null; if (i) this.save(); return i }
+  take(): Item | null {
+    // The end of a song depends on the mix that follows it.
+    if (this.s.upcoming.slice(0, 2).some(i => i.voice && !i.voice.made)) return null
+    const i = this.s.upcoming.shift() ?? null; if (i) { this.handed = !!i.voice; this.save() } return i
+  }
   started(i: Item, at: number): void {
     if (this.s.now) this.s.history.push({ trackId: this.s.now.trackId, playlistId: this.s.now.playlistId, artist: this.s.now.artist, at: this.s.now.playAt, music: this.s.now.music })
     this.s.history = this.s.history.filter(h => at - h.at < 48 * 3600e3).slice(-2000)
@@ -149,8 +203,9 @@ export class Dj {
     return x.s.upcoming
   }
   uri(i: Item, dir: string): string {
+    if (i.voice) return `annotate:orca_id="${i.id}",orca_quiet="1",artist="",title="",liq_cross_duration="0.1",liq_fade_in="0.1",liq_fade_out="0.1":${i.voice.file}`
     const t = this.track(i.trackId)!, q = (s: string) => `"${s.replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-    const m: Record<string, string> = { orca_id: i.id, artist: i.music ? t.artist ?? '' : '', title: i.music ? t.title : '', ...(i.music ? {} : { orca_quiet: '1' }), ...(t.cueIn ? { liq_cue_in: String(t.cueIn) } : {}), ...(t.cueOut ? { liq_cue_out: String(t.cueOut) } : {}), ...(t.gainDb ? { liq_amplify: `${t.gainDb} dB` } : {}) }
+    const m: Record<string, string> = { orca_id: i.id, artist: i.music ? t.artist ?? '' : '', title: i.music ? t.title : '', ...(i.music ? {} : { orca_quiet: '1' }), ...(i.cueIn ?? t.cueIn ? { liq_cue_in: String(i.cueIn ?? t.cueIn) } : {}), ...(i.cueOut ?? t.cueOut ? { liq_cue_out: String(i.cueOut ?? t.cueOut) } : {}), ...(i.cueIn !== undefined ? { liq_cross_start_duration: '0.1', liq_fade_in: '0.1' } : {}), ...(i.cueOut !== undefined ? { liq_cross_end_duration: '0.1', liq_fade_out: '0.1' } : {}), ...(t.gainDb ? { liq_amplify: `${t.gainDb} dB` } : {}) }
     return `annotate:${Object.entries(m).map(([k, v]) => `${k}=${q(v)}`).join(',')}:${dir}/media/${t.id}${t.ext}`
   }
 }

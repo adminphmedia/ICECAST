@@ -27,6 +27,11 @@ export function studio(name: string, hz: number, url: string, codec = ['-c:a', '
   spawn('docker', ['run', '--rm', '--name', name, '--network', 'host', '--entrypoint', 'ffmpeg', IMG, '-hide_banner', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', `sine=frequency=${hz}:sample_rate=44100,volume=2`, '-ac', '2', ...codec, url], { stdio: ['ignore', 'inherit', 'inherit'] })
   return () => stopStudio(name)
 }
+/** The same, but it tries again and again: a mount appears a moment after its source was created. */
+export function steady(name: string, hz: number, s: { password: string; mountName: string }): void {
+  stopStudio(name)
+  spawn('docker', ['run', '--rm', '--name', name, '--network', 'host', '--entrypoint', 'sh', IMG, '-c', `while :; do ffmpeg -loglevel quiet -re -f lavfi -i sine=frequency=${hz}:sample_rate=44100,volume=2 -ac 2 -c:a libmp3lame -b:a 192k -content_type audio/mpeg -f mp3 icecast://source:${s.password}@127.0.0.1:8000${s.mountName}; sleep 1; done`], { stdio: 'ignore' })
+}
 export const stopStudio = (name: string) => { try { execFileSync('docker', ['kill', '-s', 'KILL', name], { stdio: 'ignore' }) } catch { /* not running */ } }
 /** Records the stream continuously and reports the loudest frequency of every second. */
 export class Listener {

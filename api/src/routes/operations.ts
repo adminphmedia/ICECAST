@@ -149,8 +149,8 @@ export default async function (app: App) {
   app.get('/system/host', SR, async () => { try { const h = JSON.parse(await readFile(`${env.stateDir}/host.json`, 'utf8')); return { available: true, stale: Date.now() - Date.parse(h.checkedAt) > 900e3, checkedAt: h.checkedAt, disks: h.disks ?? [], containers: h.containers ?? [] } } catch { return { available: false, stale: true, checkedAt: null, disks: [], containers: [] } } })
   app.get('/logs/search', { config: { perm: 'system:write' }, schema: { querystring: z.object({ search: z.string().trim().min(2).max(200), nodeId: z.uuid().optional(), source: z.enum(['agent', 'engine', 'icecast-error', 'icecast-access']).optional(), lines: z.coerce.number().int().min(1).max(500).default(100) }) } }, async req => {
     const nodes = await q('select id, name from nodes where $1::uuid is null or id=$1', [req.query.nodeId ?? null]), on = nodes.filter(n => nodeOnline(n.id))
-    const found = await Promise.all(on.map(async n => (await run(n.id, 'logs.search', { search: req.query.search, source: req.query.source ?? null, lines: req.query.lines }, 20_000).catch(() => [])).map((l: Row) => ({ nodeId: n.id, node: n.name, ...l }))))
-    return { items: found.flat(), notReached: nodes.filter(n => !nodeOnline(n.id)).map(n => n.name as string) }
+    const failed: string[] = [], found = await Promise.all(on.map(async n => (await run(n.id, 'logs.search', { search: req.query.search, source: req.query.source ?? null, lines: req.query.lines }, 20_000).catch((e: Error) => { req.log.warn(`Search in the logs of ${n.name}: ${e.message}`); failed.push(n.name); return [] })).map((l: Row) => ({ nodeId: n.id, node: n.name, ...l }))))
+    return { items: found.flat(), notReached: [...nodes.filter(n => !on.includes(n)).map(n => n.name as string), ...failed] }
   })
   const shield = async () => (await monitoringSettings()).shield
   app.get('/security/shield', SR, async () => { const s = await shield(); return { active: !!s && Date.parse(s.until) > Date.now(), until: s?.until ?? null, maxPerIp: s?.maxPerIp ?? null, by: s?.by ?? null } })

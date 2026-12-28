@@ -7,18 +7,23 @@ import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { loadGeo, setGates, startGate } from './gate.ts'
 import type { DesiredState } from '../../../api/src/compile.ts'
-import type { InstanceReport, StationReport } from '../../../api/src/live.ts'
+import type { InstanceReport, LinkReport, SourceQuality, StationReport } from '../../../api/src/live.ts'
 import type { LevelFrame, MonitorReport, ProbeReport } from '../../../api/src/monitoring.ts'
 import type { SyncBody } from '../../../api/src/routes/agent.ts'
 import { engineCommand } from './engine.ts'
 import { compare, decode, ffmpeg, printOf, sound } from './fingerprint.ts'
+import { beforeAfter, findStreams } from './sound.ts'
 import { hostStat } from './host.ts'
 import { Icecast } from './icecast.ts'
 import { glance, inspect } from './inspect.ts'
-import { applyRecorders, extract, onSegment, pendingUploads, recorderReports, recorderServices, recordingOn, remoteSpace, remove, restoreUploads, storageError, tendRecorders, tendUploads, testStorage, type Upload, verify } from './archive.ts'
+import { applyRecorders, extract, keepSeal, onSegment, pendingUploads, recorderReports, recorderServices, recordingOn, remoteSpace, remove, restoreUploads, storageError, tendRecorders, tendUploads, testStorage, type Upload, verify } from './archive.ts'
 import type { FromWorker, ToWorker, WorkerTarget } from './monitor.ts'
+import { cutSpot, forgetSpots, hlsAgain, hlsFeed, MarkReader } from './breaks.ts'
+import { segue, type Side } from './segue.ts'
 import { Dj, type Item } from './dj.ts'
 import { hlsClean, hlsEnded, hlsRequest, hlsStat } from './hls.ts'
+import { Quality } from './quality.ts'
+import type { JoinStatus } from './join.ts'
 import { Tracker } from './rules.ts'
 import { execText, Service } from './service.ts'
 import { analyse, checkScript } from './analyse.ts'
@@ -31,7 +36,7 @@ mkdirSync(`${DATA}/agent`, { recursive: true }); mkdirSync(`${DATA}/cache`, { re
 cpSync('/usr/share/icecast2/web', `${DATA}/web`, { recursive: true })
 
 type Inst = { d: DesiredState['instances'][0]; svc: Service; ice: Icecast; report: InstanceReport | null; access: Tail; accessState: string; known: Map<string, string | null>; bytes: Map<string, number>; failures: number }
-type Stn = { d: DesiredState['stations'][0]; svc: Service; events: Tail; status: { sources: Record<string, { up: boolean; held: boolean }>; outputs: Record<string, string>; queues?: Record<string, number> } | null; dj: Dj | null; sent: Item[]; allowed: string; onAir: string; upOutputs: Set<string>; since: Map<string, string>; forced: string; tracker: Tracker }
+type Stn = { d: DesiredState['stations'][0]; svc: Service; events: Tail; status: { sources: Record<string, { up: boolean; held: boolean; drops?: number; l?: number; r?: number; peak?: number; poor?: boolean }>; outputs: Record<string, string>; queues?: Record<string, number>; mode?: string } | null; dj: Dj | null; sent: Item[]; allowed: string; onAir: string; upOutputs: Set<string>; since: Map<string, string>; forced: string; tracker: Tracker; quality: Map<string, Quality>; judged: Record<string, SourceQuality>; links: Record<string, LinkReport>; content: 'music' | 'speech'; contentSince: number }
 type Queue = Pick<SyncBody, 'events' | 'minutes' | 'hosts' | 'sessions' | 'results' | 'levels' | 'segments'> & { clips: { id: string; stationId: string; file: string; seconds: number }[]; uploads: Upload[] }
 
 const instances = new Map<string, Inst>(), stations = new Map<string, Stn>()
@@ -134,7 +139,7 @@ async function checkPorts(id: string, xml: string): Promise<void> {
 const problem = (e: { kind: string; at: number }) => { const { kind, at, ...d } = e; event(kind, d, at) }
 function makeStation(d: DesiredState['stations'][0]): Stn {
   const dir = stnDir(d.id)
-  const s: Stn = { d, dj: null, sent: [], allowed: '', onAir: '', status: null, upOutputs: new Set(), since: new Map(), forced: '', tracker: new Tracker(d.id, d.monitor.rules, problem), events: new Tail(`${dir}/engine.log`, queue.offsets[`s:${d.id}`]), svc: new Service({ name: `engine:${d.id}`, kind: 'engine', id: d.id, pidFile: `${dir}/engine.pid.json`, logFile: `${dir}/engine.log`, command: () => ['liquidsoap', [`${dir}/engine.liq`]] }) }
+  const s: Stn = { d, dj: null, sent: [], allowed: '', onAir: '', status: null, upOutputs: new Set(), since: new Map(), forced: '', quality: new Map(), judged: {}, links: {}, content: 'music', contentSince: 0, tracker: new Tracker(d.id, d.monitor.rules, problem), events: new Tail(`${dir}/engine.log`, queue.offsets[`s:${d.id}`]), svc: new Service({ name: `engine:${d.id}`, kind: 'engine', id: d.id, pidFile: `${dir}/engine.pid.json`, logFile: `${dir}/engine.log`, command: () => ['liquidsoap', [`${dir}/engine.liq`]] }) }
   s.svc.onRestart = () => { s.status = null; s.sent = []; s.allowed = ''; event('service-restart', { stationId: d.id, service: 'engine' }) }
   return s
 }
@@ -159,11 +164,36 @@ async function applyWindows(s: Stn): Promise<void> {
   for (const [id, on] of Object.entries(want)) await engineCommand(socketOf(s), `orca.allow ${id} ${on ? 1 : 0}`)
   s.allowed = key
 }
+/** Judges the sources every five seconds and tells the engine which of them are too bad to be used. */
+async function judge(s: Stn): Promise<void> {
+  for (const [id, v] of Object.entries(s.status?.sources ?? {})) {
+    const o = s.d.quality?.[id]; if (!o) continue
+    const at = s.d.sources[id], m = at && instances.get(at.instanceId)?.report?.mounts.find(m => m.mountName === at.mountName)
+    let links: LinkReport | null = null
+    if (s.d.joined?.includes(id)) { const j = readJson<JoinStatus | null>(`${stnDir(s.d.id)}/links-${id}.json`, null); if (j && Date.now() - j.at < 10_000) links = { switches: j.switches, lastSwitchAt: j.lastSwitchAt, links: j.links } }
+    if (links) s.links[id] = links; else delete s.links[id]
+    let q = s.quality.get(id); if (!q) s.quality.set(id, q = new Quality())
+    const r = q.update(v, o, m ? { bytesIn: m.bytesIn, declaredKbps: m.bitrateKbps } : undefined, links ? { up: links.links.filter(l => l.up).length, all: links.links.length } : undefined), poor = o.act && r.poor
+    s.judged[id] = { ...r, poor }
+    // The engine is the one that remembers: after its restart nothing is poor.
+    if (v.poor !== undefined && v.poor !== poor) await engineCommand(socketOf(s), `orca.poor ${id} ${poor ? 1 : 0}`)
+  }
+}
+/** Speech and music are processed in different ways when the station wants it. */
+async function followContent(s: Stn): Promise<void> {
+  const o = s.d.byContent; if (!o || !s.status) { s.content = 'music'; s.contentSince = 0; return }
+  const v = pool.flatMap(p => p.monitors).find(m => m.id === s.d.id)?.speech ?? null, now = Date.now()
+  const want = v === null ? s.content : s.content === 'music' ? (v > 0.6 ? 'speech' : 'music') : v < 0.35 ? 'music' : 'speech'
+  if (want === s.content) s.contentSince = 0
+  else { s.contentSince ||= now; if (now - s.contentSince >= o.holdSeconds * 1000) { s.content = want; s.contentSince = 0 } }
+  if (s.status.mode && s.status.mode !== s.content) { await engineCommand(socketOf(s), `orca.mode ${s.content}`); s.status.mode = s.content }
+}
 /** Keeps one song waiting in the engine; the rest of the queue can still be changed. */
 async function tendDj(s: Stn): Promise<void> {
   if (!s.dj || !s.status || s.svc.busy) return
   const id = s.dj.d.sourceId, now = Date.now()
-  s.dj.fill(now)
+  s.dj.fill(now, 6, id => event('voice-missed', { stationId: s.d.id, voiceId: id }))
+  await mixVoices(s)
   const push = async (i: Item) => { s.sent = [...s.sent.slice(-9), i]; await engineCommand(socketOf(s), `orca.push ${id} ${s.dj!.uri(i, stnDir(s.d.id))}`) }
   const urgent = s.onAir === id ? s.dj.urgent(now) : null
   if (urgent && !s.sent.some(i => i.force && i.playlistId === urgent.playlistId && now - i.playAt < 120e3)) {
@@ -176,6 +206,21 @@ async function tendDj(s: Stn): Promise<void> {
   // The song before it is cut short once the urgent one waits as the next.
   const next = s.sent.at(-1)
   if (next?.force && s.dj.now?.id !== next.id && now - next.playAt < 60e3) { await engineCommand(socketOf(s), `orca.skip ${id}`) }
+}
+const mixing = new Set<Stn>()
+/** The end of one song, a recorded voice and the beginning of the next one become one piece of sound. */
+async function mixVoices(s: Stn): Promise<void> {
+  const w = s.dj?.toMix(); if (!w || mixing.has(s)) return
+  mixing.add(s)
+  const dir = stnDir(s.d.id), v = s.dj!.d.voices?.find(v => v.id === w.item.voice!.id)
+  try {
+    if (!v || !existsSync(`${dir}/media/${v.fileId}${v.ext}`)) throw new Error('the recording is not on this server')
+    mkdirSync(`${dir}/voices`, { recursive: true })
+    for (const f of readdirSync(`${dir}/voices`)) if (Date.now() - statSync(`${dir}/voices/${f}`).mtimeMs > 6 * 3600e3) rmSync(`${dir}/voices/${f}`)
+    const side = (t: typeof w.before): Side | null => t && (t.cueOut ?? t.seconds) ? { file: `${dir}/media/${t.id}${t.ext}`, cueIn: t.cueIn ?? 0, cueOut: (t.cueOut ?? t.seconds)!, gainDb: t.gainDb } : null
+    const file = `${dir}/voices/${w.item.id}-${Date.now().toString(36)}.flac`
+    s.dj!.mixed(w.item, w.key, { file, ...await segue(side(w.before), { ...v, file: `${dir}/media/${v.fileId}${v.ext}` }, side(w.after), ['-c:a', 'flac', '-f', 'flac', file]) })
+  } catch (e) { s.dj?.drop(w.item.id); event('voice-missed', { stationId: s.d.id, voiceId: w.item.voice!.id, error: (e as Error).message.slice(0, 300) }) } finally { mixing.delete(s) }
 }
 /** Songs handed over to the engine that have not started yet. */
 function pending(s: Stn): Item[] { const i = s.sent.findIndex(x => x.id === s.dj?.now?.id); return i < 0 ? s.sent.filter(x => !s.dj?.history.some(h => h.trackId === x.trackId && h.at >= x.playAt - 60e3)) : s.sent.slice(i + 1) }
@@ -396,6 +441,7 @@ async function measure(): Promise<void> {
       s.status = st
       if (first) s.forced = ''
       await applyForced(s)
+      await judge(s)
     } catch { s.status = null }
   }))
   for (const s of stations.values()) if (!s.svc.busy) {
@@ -408,6 +454,20 @@ async function measure(): Promise<void> {
   void tendUploads(); void sendClips().catch(e => log(`Recording: ${(e as Error).message}`))
 }
 const started = Date.now()
+/** Tells the API at once what every HLS list with inserted advertising holds. */
+let feeding = false
+async function sendFeeds(): Promise<void> {
+  if (feeding || !connected) return
+  feeding = true
+  try { for (const s of stations.values()) for (const h of s.d.hls ?? []) if (h.feed) { const f = hlsFeed(s.d.id, h); if (f) await call('/agent/hls', { method: 'POST', body: JSON.stringify(f) }, 3000) } } catch { hlsAgain() } finally { feeding = false }
+}
+const readers = new Map<string, MarkReader>()
+/** Marks of breaks count only while their source is on air. */
+function watchMarks(): void {
+  const want = new Map([...stations.values()].flatMap(s => Object.entries(s.d.marks ?? {}).map(([id, url]) => [id, { s, url }] as const)))
+  for (const [id, r] of readers) if (want.get(id)?.url !== r.url) { r.stop(); readers.delete(id) }
+  for (const [id, { s, url }] of want) if (!readers.has(id)) readers.set(id, new MarkReader(url, m => { const now = stations.get(s.d.id); if (now?.status && now.status.outputs[now.d.outputs[0]!] === id) event('ad-mark', { stationId: s.d.id, out: m.out, seconds: m.seconds, eventId: m.eventId }) }))
+}
 
 const ACCESS = /^(\S+) \S+ (\S+) \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d+) (\d+) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)" (\d+)$/
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -418,7 +478,8 @@ function readAccess(i: Inst): void {
     let mount: string
     try { mount = decodeURI(m[5]!.split('?')[0]!) } catch { continue }
     const piece = /^(\/hls\/[^/]+)\/.*\.ts$/.exec(mount)
-    if (piece) { if (!/^ORCA-/.test(m[9]!)) hlsRequest(piece[1]!, Date.now(), m[1]!, m[9] === '-' ? null : m[9]!, m[8] === '-' ? null : m[8]!, Number(m[7])); continue }
+    // Pieces of advertising belong to the station in whose stream they are.
+    if (piece) { const own = piece[1] === '/hls/_ads' ? `/hls/${/[?&]s=([a-z0-9-]+)/.exec(m[5]!)?.[1] ?? '_ads'}` : piece[1]!; if (!/^ORCA-/.test(m[9]!)) hlsRequest(own, Date.now(), m[1]!, m[9] === '-' ? null : m[9]!, m[8] === '-' ? null : m[8]!, Number(m[7])); continue }
     if (m[6] !== '200') continue
     const info = i.d.publicMounts[mount], t = /^(\d+)\/(\w+)\/(\d+):(\d+):(\d+):(\d+) ([+-])(\d\d)(\d\d)$/.exec(m[3]!)
     if (!info || !t || /^(ORCA-|Icecast)/.test(m[9]!)) continue
@@ -433,7 +494,7 @@ function readEvents(s: Stn): void {
     try {
       const { kind, at, ...d } = JSON.parse(l.slice(7))
       if (kind === 'output-up') s.upOutputs.add(d.output); else if (kind === 'output-down') s.upOutputs.delete(d.output)
-      else if (kind === 'dj-track') { const i = s.sent.find(x => x.id === d.id) ?? s.dj?.upcoming.find(x => x.id === d.id); if (i && s.dj) { if (!s.sent.includes(i)) { s.sent.push(i); s.dj.drop(i.id) } s.dj.started(i, at * 1000); event('dj-track', { stationId: s.d.id, id: i.id, trackId: i.trackId, playlistId: i.playlistId, by: i.by }, at) } }
+      else if (kind === 'dj-track') { const i = s.sent.find(x => x.id === d.id) ?? s.dj?.upcoming.find(x => x.id === d.id); if (i && s.dj) { if (!s.sent.includes(i)) { s.sent.push(i); s.dj.drop(i.id) } s.dj.started(i, at * 1000); if (i.voice) event('voice-played', { stationId: s.d.id, voiceId: i.voice.id }, at); else event('dj-track', { stationId: s.d.id, id: i.id, trackId: i.trackId, playlistId: i.playlistId, by: i.by }, at) } }
       else if (kind === 'switch' && d.output === s.d.outputs[0]) {
         // A song that was interrupted does not go on hours later: the next time starts with a new one.
         if (s.dj && d.from === s.dj.d.sourceId) void engineCommand(socketOf(s), `orca.skip ${d.from}`).catch(() => {})
@@ -513,6 +574,11 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
     for (const f of a.files) await engineCommand(socketOf(s), `orca.insert annotate:orca_id="${f.ref}",orca_quiet="1":${dir}/inserts/${f.id}${f.ext}`)
   },
   'insert.stop': async a => void await engineCommand(socketOf(stnOf(a)), 'orca.insert -'),
+  /** How a transition will sound, with a few seconds more on both sides. */
+  'voice.preview': async a => {
+    const s = stnOf(a), dir = `${stnDir(s.d.id)}/media`, side = (t: { id: string; ext: string; cueIn: number; cueOut: number; gainDb: number } | null) => t && { ...t, file: `${dir}/${t.id}${t.ext}` }, f = `${DATA}/tmp-${a.voice.fileId}${a.voice.ext}`, o = `${DATA}/tmp-${a.uploadId}.mp3`
+    try { await download(a.voice.fileId, a.voice.sha256, f); const r = await segue(side(a.before), { ...a.voice, file: f }, side(a.after), ['-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', o], 8); await uploadAudio(a.uploadId, o); return { seconds: r.seconds, voiceAt: r.voiceAt, afterAt: r.afterAt } } finally { rmSync(f, { force: true }); rmSync(o, { force: true }) }
+  },
   /** Points for drawing the sound of a file, and its loudness. */
   'media.analyse': async a => {
     if (a.sha256) { const f = `${DATA}/tmp-${a.fileId}${a.ext}`; try { await download(a.fileId, a.sha256, f); return await analyse(f) } finally { rmSync(f, { force: true }) } }
@@ -521,6 +587,7 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   'script.check': async a => checkScript(a.code),
   'engine.release': async a => void await engineCommand(socketOf(stnOf(a)), `orca.release ${a.sourceId}`),
   'archive.extract': async a => { const r = await extract(a); try { await upload(a.clipId, r.file, { stationId: a.stationId, kind: 'clip', ext: r.ext }) } finally { rmSync(r.file, { force: true }) } },
+  'archive.seal': async a => keepSeal(a),
   'archive.delete': async a => remove(a.files),
   'archive.verify': async a => verify(a.files),
   'archive.test-storage': async a => testStorage(a.storage),
@@ -551,6 +618,16 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
       await uploadAudio(a.uploadId, `${t}.flac`)
     } finally { for (const x of [f, `${t}.wav`, `${t}.enc`, `${t}.flac`]) rmSync(x, { force: true }) }
   },
+  /** What the processing does: the same seconds before it and after it. */
+  'processing.compare': async a => { const s = stnOf(a); if (!s.status) throw new Error('The station is not on air'); return beforeAfter(`${stnDir(s.d.id)}/tap`, a.seconds, on => engineCommand(socketOf(s), `orca.tap ${on ? 1 : 0}`), (which, file) => uploadAudio(a.uploads[which], file)) },
+  /** A spot in small pieces, to be put into HLS in place of the broadcast. */
+  'ads.cut': async a => {
+    const f = a.file ? `${DATA}/tmp-${a.key}-${a.file.id}${a.file.ext}` : null
+    try { if (f) await download(a.file.id, a.file.sha256, f); return await cutSpot(a, f) } finally { if (f) rmSync(f, { force: true }) }
+  },
+  'ads.forget': async a => forgetSpots(a.keys),
+  /** Streams announced in the studio network. */
+  'net.streams': a => findStreams(a.seconds),
   inspect: a => inspect(a.url, a.allowPrivate === true),
   /** A quick look at many streams of others: answers, format and title, without decoding the sound. */
   observe: async a => {
@@ -586,7 +663,7 @@ async function sync(): Promise<void> {
       host, instances: [...instances.values()].map(i => i.report ?? { id: i.d.id, online: false, version: null, startedAt: null, listeners: 0, clients: 0, sources: 0, listenerConnections: 0, sourceConnections: 0, bandwidthOutBps: 0, bandwidthInBps: 0, mounts: [] }),
       services: [...[...instances.values()].map(i => ({ ...i.svc.report(), connections: i.report?.clients ?? null })), ...[...stations.values()].map(s => s.svc.report()), ...recorderServices().map(s => s.report()), { name: 'agent', kind: 'agent', id: null, status: 'running', since: new Date(started).toISOString(), restarts: 0, cpuPercent: null, memoryBytes: process.memoryUsage.rss(), openFiles: null, connections: null }],
       monitors: pool.flatMap(p => p.monitors), probes: pool.flatMap(p => p.probes), storage: { error: storageError, waiting: pendingUploads().length, ...(remoteSpace ?? { totalBytes: null, freeBytes: null }) },
-      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { ...v, since: s.since.get(id) ?? null, lastError: null }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])), recorders: recorderReports(s.d.id), ...(s.dj ? { dj: { now: s.dj.now, next: [...pending(s), ...s.dj.upcoming].slice(0, 12) } } : {}) })),
+      stations: [...stations.values()].map((s): StationReport => ({ id: s.d.id, running: s.svc.running && !!s.status, sources: Object.fromEntries(Object.entries(s.status?.sources ?? {}).map(([id, v]) => [id, { up: v.up, held: v.held, since: s.since.get(id) ?? null, lastError: null, ...(s.judged[id] ? { quality: s.judged[id] } : {}), ...(s.links[id] ? { links: s.links[id] } : {}) }])), outputs: Object.fromEntries(Object.entries(s.status?.outputs ?? {}).map(([id, v]) => [id, { source: v === '?' ? '' : v, up: s.upOutputs.has(id) }])), recorders: recorderReports(s.d.id), ...(s.d.byContent ? { content: s.content } : {}), ...(s.dj ? { dj: { now: s.dj.now, next: [...pending(s), ...s.dj.upcoming].slice(0, 12) } } : {}) })),
     },
   }
   const r = await call('/agent/sync', { method: 'POST', body: JSON.stringify(body) })
@@ -637,4 +714,6 @@ process.on('unhandledRejection', e => log(`Unexpected: ${(e as Error)?.stack ?? 
 void syncLoop(); void commandLoop()
 void every(1000, () => { if (!applying) for (const x of [...instances.values(), ...stations.values()]) x.svc.tend() })
 void every(5000, measure)
-void every(1000, async () => { if (!applying) await Promise.all([...stations.values()].filter(s => s.status && !s.svc.busy).map(async s => { try { readEvents(s); await applyForced(s); await applyWindows(s); await tendDj(s) } catch { /* the engine is busy or restarting */ } })) })
+void every(400, sendFeeds)
+void every(3000, watchMarks)
+void every(1000, async () => { if (!applying) await Promise.all([...stations.values()].filter(s => s.status && !s.svc.busy).map(async s => { try { readEvents(s); await applyForced(s); await applyWindows(s); await followContent(s); await tendDj(s) } catch { /* the engine is busy or restarting */ } })) })

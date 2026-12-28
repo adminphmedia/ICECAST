@@ -13,12 +13,20 @@ end
 #  - silence longer than `silence_seconds` takes it off air
 #  - after an outage it must hold for `recovery` seconds before it returns
 #  - after `max_switches` outages in ten minutes it stays off until released by hand
-def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, ~match_lufs=null, ~scheduled=false, s) =
+def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, ~match_lufs=null, ~scheduled=false, ~music=false, ~stays=true, s) =
+  # What the agent needs to judge the quality of the sound. It is measured before blank.strip, which keeps reading a source
+  # that is not on air; measured after it, a source that gave way would keep its last level for ever.
+  s = rms.stereo(duration=2., (s:source(audio=pcm(stereo))))
+  loudness = s.rms
+  s = peak.stereo(duration=2., s)
+  peaks = s.peak
   # A threshold time of years means silence detection is off.
   max_blank = if silence_seconds > 0. then silence_seconds else 1000000000. end
   s = blank.strip(id="strip_#{name}", max_blank=max_blank, threshold=silence_db, track_sensitive=false, s)
   # Brings sources of different loudness to the same level, so a switch is not heard as a jump.
   s = if null.defined(match_lufs) then (normalize(id="match_#{name}", lufs=true, track_sensitive=false, target={null.get(match_lufs)}, gain_min=-15., gain_max=12., s):source(audio=pcm(stereo))) else (s:source(audio=pcm(stereo))) end
+  # Set by the agent when the sound is so bad that another source should be used, if there is one.
+  poor = ref(false)
   # A presenter may broadcast only at agreed times. The agent keeps this up to date.
   allowed = ref(not scheduled)
   up = ref(false)
@@ -54,7 +62,7 @@ def orca_guard(~name, ~silence_db, ~silence_seconds, ~recovery, ~max_switches, ~
     held := false
     drops := []
   end
-  {source = source.available(id="avail_#{name}", s, {up()}), up = up, held = held, release = release, allowed = allowed, check = check, name = name}
+  {source = source.available(id="avail_#{name}", s, {up()}), up = up, held = held, release = release, allowed = allowed, check = check, name = name, poor = poor, music = music, stays = stays, drops = fun () -> list.length(drops()), loudness = loudness, peaks = peaks}
 end
 
 # Music chosen by the agent. It always keeps the next songs in the queue.
@@ -95,7 +103,10 @@ def orca_switch(~outputs, ~forced, ~crossfade, ~inserts=[], guards) =
   forced = ref(forced)
   current = ref("?")
   manual = list.map(fun (g) -> source.available(g.source, {forced() == g.name}), guards)
-  auto = list.map(fun (g) -> g.source, guards)
+  # A source of poor quality gives way to a good one. Music from the server takes over only when the source allows it.
+  def good(g) = not g.poor() and (not g.music or not list.exists(fun (x) -> x.up() and x.poor() and x.stays, guards)) end
+  first = list.map(fun (g) -> source.available(g.source, {good(g)}), guards)
+  auto = list.append(first, list.map(fun (g) -> g.source, guards))
   def tr(_, new) = if seconds > 0. then (fade.in(duration=seconds, new):source) else (new:source) end end
   all = list.append(list.append(manual, auto), [(blank():source)])
   prog = fallback(track_sensitive=false, transitions=list.map(fun (_) -> tr, all), all)
@@ -106,10 +117,11 @@ def orca_switch(~outputs, ~forced, ~crossfade, ~inserts=[], guards) =
   def watch() =
     f = forced()
     by_hand = list.exists(fun (g) -> g.name == f and g.up(), guards)
-    first = list.fold(fun (found, g) -> if found == "" and g.up() then g.name else found end, "", guards)
-    now_on = if by_hand then f else first end
+    def pick(ok) = list.fold(fun (found, g) -> if found == "" and g.up() and ok(g) then g.name else found end, "", guards) end
+    best = pick(good)
+    now_on = if by_hand then f elsif best != "" then best else pick(fun (_) -> true) end
     if now_on != current() then
-      list.iter(fun (o) -> orca_event("switch", [("output", o), ("from", current()), ("to", now_on), ("reason", if by_hand then "manual" else "auto" end)]), outputs)
+      list.iter(fun (o) -> orca_event("switch", [("output", o), ("from", current()), ("to", now_on), ("reason", if by_hand then "manual" elsif list.exists(fun (g) -> g.name == current() and g.up() and g.poor(), guards) then "quality" else "auto" end)]), outputs)
       current := now_on
     end
   end
@@ -141,8 +153,21 @@ def orca_switch(~outputs, ~forced, ~crossfade, ~inserts=[], guards) =
   {source = (s:source), titles = prog, forced = forced, current = current, outputs = outputs}
 end
 
+# Two ways of processing, for music and for speech. The agent listens and says which one fits.
+def orca_by_content(~seconds=1., ~mode, music, speech) =
+  def tr(a, b) = (add(normalize=false, [fade.out(duration=seconds, a), fade.in(duration=seconds, b)]):source) end
+  (fallback(track_sensitive=false, transitions=[tr, tr], [source.available(speech, {mode() == "speech"}), music]):source)
+end
+
+# Writes a few seconds of sound from before and after the processing to files, only when asked.
+def orca_tap(~name, before, after) =
+  a = output.file(id="tap_before", start=false, fallible=true, %wav(stereo=true, samplerate=48000), "#{name}-before.wav", before)
+  b = output.file(id="tap_after", start=false, fallible=true, %wav(stereo=true, samplerate=48000), "#{name}-after.wav", after)
+  fun (on) -> if on then a.start(); b.start() else a.stop(); b.stop() end
+end
+
 # Commands for the agent, on the local socket.
-def orca_control(~station, ~guards, ~switches, ~djs=[], ~inserts=[]) =
+def orca_control(~station, ~guards, ~switches, ~djs=[], ~inserts=[], ~mode=ref("music"), ~tap=fun (_) -> ()) =
   # force <output id|*> <source id|->
   def force(arg) =
     parts = r/ /.split(arg)
@@ -159,6 +184,20 @@ def orca_control(~station, ~guards, ~switches, ~djs=[], ~inserts=[]) =
   def allow(arg) =
     parts = r/ /.split(arg)
     list.iter(fun (g) -> if g.name == list.nth(default="", parts, 0) then g.allowed := list.nth(default="0", parts, 1) == "1" end, guards)
+    "ok"
+  end
+  # poor <source> <0|1>
+  def poor(arg) =
+    parts = r/ /.split(arg)
+    list.iter(fun (g) -> if g.name == list.nth(default="", parts, 0) then g.poor := list.nth(default="0", parts, 1) == "1" end, guards)
+    "ok"
+  end
+  def set_mode(m) =
+    mode := m
+    "ok"
+  end
+  def set_tap(on) =
+    tap(on == "1")
     "ok"
   end
   # push <source> <uri>, skip <source>
@@ -193,16 +232,19 @@ def orca_control(~station, ~guards, ~switches, ~djs=[], ~inserts=[]) =
 
   def status(_) =
     j = json()
-    list.iter(fun (g) -> j.add(g.name, {up = g.up(), held = g.held()}), guards)
+    list.iter(fun (g) -> j.add(g.name, {up = g.up(), held = g.held(), poor = g.poor(), drops = g.drops(), l = fst(g.loudness()), r = snd(g.loudness()), peak = max(fst(g.peaks()), snd(g.peaks()))}), guards)
     k = json()
     list.iter(fun (sw) -> list.iter(fun (o) -> k.add(o, sw.current()), sw.outputs), switches)
     l = json()
     list.iter(fun (d) -> l.add(d.name, d.length()), djs)
-    json.stringify(compact=true, {sources = j, outputs = k, queues = l})
+    json.stringify(compact=true, {sources = j, outputs = k, queues = l, mode = mode()})
   end
   server.register(namespace="orca", "force", force)
   server.register(namespace="orca", "release", release)
   server.register(namespace="orca", "allow", allow)
+  server.register(namespace="orca", "poor", poor)
+  server.register(namespace="orca", "mode", set_mode)
+  server.register(namespace="orca", "tap", set_tap)
   server.register(namespace="orca", "push", push)
   server.register(namespace="orca", "skip", skip)
   server.register(namespace="orca", "flush", flush)

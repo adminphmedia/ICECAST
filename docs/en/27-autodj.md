@@ -39,3 +39,13 @@ An **announcement** plays a recording at once over whatever is on air, on one or
 
 ## What interrupts the broadcast
 Adding or removing the AutoDJ source disconnects listeners for a moment. Changes of songs, playlists and the schedule do not.
+
+## Voice tracks
+A presenter can record a link in advance, and the server puts it between two songs as if it were live.
+
+1. In **AutoDJ → Voice tracks**, click **Record a voice track**, or add a file.
+2. Choose the song **before** and **after**, or an exact time. If you choose nothing, the voice plays at the next transition.
+3. Set how long before the end of the first song it starts and how far it reaches into the second one. **Lowering the music** by −14 dB is usually enough.
+4. **Listen to the transition** plays exactly what the listener will hear.
+
+Silence at the start and end is trimmed and the loudness is levelled by itself. A voice track that did not get its turn has the state **Not broadcast**. Save it to plan it again.

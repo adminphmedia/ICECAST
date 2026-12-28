@@ -45,3 +45,24 @@ Spojení na port 8000 není šifrované, takže heslo zdroje jde po síti čitel
 
 ## Test zdroje
 U stažení z adresy klikni na **Test**. Server změří formát, datový tok, hlasitost a rychlost odpovědi a upozorní na problémy. Adresy ve vnitřní síti odmítne, aby se test nedal zneužít k jejímu prohledávání.
+
+## Přepnutí při špatné kvalitě
+Zdroj nemusí vypadnout, aby byl špatný. V nastavení zdroje zapni **Přepnout při špatné kvalitě**. Server počítá známku 0 až 100 a vedle ní ukáže, za co body ubral: výpadky, slabý zvuk, chybějící kanál, přebuzení, nízký datový tok nebo nefunkční linka.
+
+- **Nejnižší známka** je hranice, pod kterou má převzít jiný zdroj. Začni na 60.
+- **Jak dlouho musí být špatný** chrání před zbytečným přepnutím, obvykle 10 sekund.
+- **Jak dlouho musí být dobrý** určuje návrat, obvykle 60 sekund.
+
+Špatný zdroj hraje dál, když není nic lepšího. Výpadky se počítají za posledních deset minut, takže zdroj s několika výpadky se vrátí až po delší době.
+
+## Více linek najednou
+Stejný program můžeš přijímat až po čtyřech cestách současně, třeba po internetu a po mobilní síti. Přidej je u zdroje typu **Příjem** v části **Další linky**. Server je časově srovná a při výpadku jedné hraje z druhé bez mezery. Platí to jen pro stejný zvuk. **Vyrovnání linek** 2 sekundy stačí, delší použij, když se linky liší víc.
+
+## Studiová síť: AES67 a Livewire
+Server musí být ve stejné síti jako studio a síť musí propouštět multicast.
+
+1. U zdroje typu **Příjem** klikni na **Vyhledat ve studiové síti**. Hledání trvá 12 sekund.
+2. Vyber stream ze seznamu. Když tam není, vlož jeho popis SDP ze zařízení.
+3. U Livewire stačí adresa `livewire://` a číslo kanálu, například `livewire://260`.
+
+Zkoušeli jsme to se streamy vytvořenými programem, ne se skutečným studiovým zařízením.

@@ -3,6 +3,7 @@ import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSyn
 import { dirname, normalize } from 'node:path'
 import type { ArchiveStorage, RecorderTarget, SegmentReport } from '../../../api/src/monitoring.ts'
 import * as remote from './remote.ts'
+import { locking } from './s3.ts'
 import { execText, Service } from './service.ts'
 import { capLog, DATA, log } from './util.ts'
 
@@ -111,7 +112,7 @@ export async function tendUploads(): Promise<void> {
     // The recordings wait on the local disk and go on in the same order once the storage answers again.
   } catch (e) { storageError = (e as Error).message; remoteSpace = null; spaceAt = 0; retryAt = Date.now() + wait; wait = Math.min(600_000, wait * 2); log(`Archive storage: ${storageError}`) } finally { uploading = false }
 }
-export async function testStorage(s: ArchiveStorage): Promise<{ totalBytes: number; freeBytes: number } | null> {
+export async function testStorage(s: ArchiveStorage): Promise<{ totalBytes: number; freeBytes: number } | { lock: boolean } | null> {
   const file = `${DATA}/agent/storage-test`, sha256 = createHash('sha256').update('ORCA STREAM').digest('hex')
   writeFileSync(file, 'ORCA STREAM')
   // The test object must stay deletable.
@@ -121,7 +122,19 @@ export async function testStorage(s: ArchiveStorage): Promise<{ totalBytes: numb
   if (t.type === 's3') { const r = await fetch(remote.source(t, 'orca-test.txt'), { signal: AbortSignal.timeout(15_000) }); if (await r.text() !== 'ORCA STREAM') throw new Error(`Reading back failed (${r.status})`) }
   await remote.del(t, 'orca-test.txt')
   retryAt = 0; spaceAt = 0
+  if (s.type === 's3') { const lock = await locking(s).catch(() => null); if (s.lockDays && lock === false) throw new Error('The bucket has no Object Lock, so it cannot keep recordings unchangeable. Object Lock is switched on when a bucket is made'); return lock === null ? null : { lock } }
   return remote.space(t)
+}
+
+/** The list of a day lies next to the recordings, on the disk and on the storage, so the archive can be checked without this program. */
+export async function keepSeal(a: { stationId: string; name: string; manifest: string; token: string | null }): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/.test(a.stationId) || !/^\d{6}-[\d-]{10}$/.test(a.name)) throw new Error('Bad name')
+  for (const [ext, body] of [['json', Buffer.from(a.manifest)], ['tsr', a.token ? Buffer.from(a.token, 'base64') : null]] as const) {
+    if (!body) continue
+    const path = `${a.stationId}/seals/${a.name}.${ext}`, file = `${ARCHIVE}/${path}`
+    mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, body)
+    if (storage) await remote.put(storage, path, file, createHash('sha256').update(body).digest('hex'))
+  }
 }
 
 // ---- reading and deleting --------------------------------------------------------------------------

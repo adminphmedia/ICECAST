@@ -6,6 +6,7 @@ import { q, one, type Row } from './db.ts'
 import { decrypt, derive } from './crypto.ts'
 import { wakeNode } from './live.ts'
 import { mergeRules, SERVER_PROBLEMS, type ArchiveStorage, type MonitorRules, type MonitorTarget, type ProbeTarget, type RecorderTarget } from './monitoring.ts'
+import { masterMe } from './masterme.ts'
 import { occurrences } from './schedule.ts'
 import { edgeOutputs, relayAddresses } from './network.ts'
 import { listenUrl } from './views.ts'
@@ -22,7 +23,16 @@ export type DesiredState = {
     /** What the schedule of the next days puts on air. The agent follows it on its own, also without the API. */
     plan: { from: string; to: string; sourceId: string | null; playlistId: string | null; outputIds: string[] | null }[]
     /** When presenters may broadcast, by source. */
-    windows: Record<string, { from: string; to: string }[]>; dj: DjState | null; hls: { outputId: string; instanceId: string; mountName: string; segmentSeconds: number; bitrateKbps: number }[] }[]
+    windows: Record<string, { from: string; to: string }[]>; dj: DjState | null
+    /** Chooses the way of processing by what is heard: seconds before it changes. */
+    byContent?: { holdSeconds: number } | null
+    /** Sources whose sound is judged. Without `act` the score is only shown. */
+    quality?: Record<string, { act: boolean; minScore: number; holdSeconds: number; returnSeconds: number }>
+    /** Sources received over several links. */
+    joined?: string[]
+    hls: { outputId: string; instanceId: string; mountName: string; segmentSeconds: number; bitrateKbps: number; /** The API makes a list of its own for every listener and needs to know what is in this one. */ feed?: boolean }[]
+    /** Sources with marks of advertising breaks. */
+    marks?: Record<string, string> }[]
   probes: ProbeTarget[]; probeSeconds: number
   storage: ArchiveStorage | null
   /** Stations with a limited access, and the database of countries for them. */
@@ -38,7 +48,9 @@ export type DjPlaylist = {
   /** Advertising: plays only between these times. */
   startsAt?: string; endsAt?: string
 }
-export type DjState = { sourceId: string; timezone: string; crossfadeSeconds: number; artistMinutes: number; titleMinutes: number; playlists: DjPlaylist[]; tracks: DjTrack[] }
+export type DjState = { sourceId: string; timezone: string; crossfadeSeconds: number; artistMinutes: number; titleMinutes: number; playlists: DjPlaylist[]; tracks: DjTrack[]
+  /** Voices recorded in advance, to be mixed between two songs. */
+  voices?: { id: string; name: string; fileId: string; ext: string; cueIn: number; cueOut: number; gainDb: number; playAt: string | null; beforeFileId: string | null; afterFileId: string | null; overlapStart: number; overlapEnd: number; duckDb: number; fadeSeconds: number }[] }
 
 export const NODE_DATA = '/data'
 export const engineSecret = (instanceId: string) => derive(`engine:${instanceId}`)
@@ -83,13 +95,15 @@ function processing(v: string, p: Row): string[] {
   if (p.normalize?.enabled) out.push(`${v} = normalize(lufs=true, track_sensitive=false, target=${f(p.normalize.targetLufs)}, ${v})`)
   // The program and its presets are copied by the administrator to /data/tools; it is not part of this server.
   if (p.stereoTool?.enabled) out.push(`${v} = if file.exists("${NODE_DATA}/tools/stereo_tool") then (pipe(process=${liq(`${NODE_DATA}/tools/stereo_tool - - -q -s ${NODE_DATA}/tools/${p.stereoTool.preset}`)}, buffer=0.5, restart=true, restart_on_error=true, ${v}):source(audio=pcm(stereo))) else ${v} end`)
+  // Built into the image. A server that was not updated yet leaves it out.
+  if (p.masterMe?.enabled) out.push('%ifdef ladspa.master_me', `${v} = (ladspa.master_me(${masterMe(p.masterMe)}, ${v}):source(audio=pcm(stereo)))`, '%endif')
   if (p.outputGainDb) out.push(`${v} = amplify(lin_of_dB(${f(p.outputGainDb)}), ${v})`)
   // The limiter is always last and cannot be switched off: it protects against clipping.
   out.push(`${v} = limit(threshold=${f(p.limiter?.enabled ? Math.min(0, p.limiter.thresholdDb) : -1)}, ${v})`)
   return out
 }
 
-type Ctx = { schedule: Row[]; playlists: Row[]; instances: Row[]; sources: Row[]; outputs: Row[]; profiles: Map<string, Row>; allOutputs: Row[]; /** Outputs of stations from other servers. */ edges: Row[]; campaigns: Row[] }
+type Ctx = { schedule: Row[]; playlists: Row[]; instances: Row[]; sources: Row[]; outputs: Row[]; profiles: Map<string, Row>; allOutputs: Row[]; /** Outputs of stations from other servers. */ edges: Row[]; campaigns: Row[]; voices: Row[] }
 export const portOf = (i: Row) => (i.active as IcecastConfig).listenSockets.find(s => s.type === 'normal' && !s.shoutcastCompat)!.port
 
 export function routesFor(station: Row, outputId: string, sources: Row[]): Row[] {
@@ -131,6 +145,9 @@ export function stationScript(st: Row, ctx: Ctx): string {
     } else if (d.kind === 'autodj') {
       L.push(`dj${i} = orca_dj(name=${liq(s.id)}, fade=${f(d.autodj?.crossfadeSeconds ?? 3)})`, `${n} = dj${i}.source`)
       djs.push(`dj${i}`)
+    } else if (joined(s)) {
+      const c = { status: `${dir}/links-${s.id}.json`, latencyMs: d.linkLatencyMs ?? 2000, links: [{ url: d.url, sdp: d.sdp }, ...(d.links ?? [])].map(l => l.sdp ? { sdp: l.sdp } : /^livewire:/.test(l.url) ? { sdp: livewireSdp(l.url) } : { url: ffmpegUrl(l.url) }) }
+      L.push(`${n} = (input.external.rawaudio(id=${liq(`in_${s.id}`)}, samplerate=48000, channels=2, buffer=0.3, max=5., restart=true, restart_on_error=true, ${liq(`node --disable-warning=ExperimentalWarning /opt/orca/node/agent/src/join.ts ${Buffer.from(JSON.stringify(c)).toString('base64')}`)}):source(audio=pcm(stereo)))`)
     } else if (d.kind === 'pull' && !/^https?:/.test(d.url) || d.kind === 'pull' && /\.m3u8(\?|$)/.test(d.url) || d.demux) {
       // SRT, RTMP, RTSP, RTP, HLS and video: FFmpeg opens them and only the sound is used.
       L.push(`${n} = (input.ffmpeg(id=${liq(`in_${s.id}`)}, self_sync=false, max_buffer=5., poll_delay=2., ${/^(srt|rtmps?|https?):/.test(d.url) ? 'int_args=[("rw_timeout", 10000000)], ' : ''}${liq(ffmpegUrl(d.url))}):source(audio=pcm(stereo)))`)
@@ -140,17 +157,23 @@ export function stationScript(st: Row, ctx: Ctx): string {
       L.push(`${n} = input.http(id=${liq(`in_${s.id}`)}, self_sync=false, max_buffer=5., poll_delay=2., timeout=${f(d.connectTimeout ?? 10)}, user_agent="ORCA-Engine/1.0", ${liq(url)})`)
     }
     // Everything downstream is stereo; mono studios are upmixed here.
-    L.push(`g${i} = orca_guard(name=${liq(s.id)}, silence_db=${f(d.silenceThresholdDb ?? -50)}, silence_seconds=${f(['playlist', 'autodj'].includes(d.kind) ? 0 : d.silenceSeconds ?? 0)}, recovery=${f(['playlist', 'autodj'].includes(d.kind) || d.dj ? 0 : d.recoverySeconds ?? 30)}, max_switches=${['playlist', 'autodj'].includes(d.kind) ? 0 : st.routing.maxSwitchesPer10Min ?? 3}${typeof d.matchLufs === 'number' ? `, match_lufs=${f(d.matchLufs)}` : ''}${d.dj ? ', scheduled=true' : ''}, ${n})`)
+    L.push(`g${i} = orca_guard(name=${liq(s.id)}, silence_db=${f(d.silenceThresholdDb ?? -50)}, silence_seconds=${f(['playlist', 'autodj'].includes(d.kind) ? 0 : d.silenceSeconds ?? 0)}, recovery=${f(['playlist', 'autodj'].includes(d.kind) || d.dj ? 0 : d.recoverySeconds ?? 30)}, max_switches=${['playlist', 'autodj'].includes(d.kind) ? 0 : st.routing.maxSwitchesPer10Min ?? 3}${typeof d.matchLufs === 'number' ? `, match_lufs=${f(d.matchLufs)}` : ''}${d.dj ? ', scheduled=true' : ''}${['playlist', 'autodj'].includes(d.kind) ? ', music=true' : ''}${d.quality?.allowMusic ? ', stays=false' : ''}, ${n})`)
     usable.push({ ...s, var: `g${i}` })
   })
   L.push('')
-  L.push('ins = orca_inserts()', '')
+  L.push('ins = orca_inserts()', 'content_mode = ref("music")', '')
   // Every output has its own switch: any of them can be moved to another source without restarting the engine.
   // Manual selections live in files next to the script, so changing them does not change the script either.
   outputs.forEach((o, k) => {
     const v = `p${k}`, sw = `sw${k}`, p = ctx.profiles.get(o.profile_id) ?? { data: { channels: 2 } } as Row, d = o.data
     L.push(`${sw} = orca_switch(outputs=[${liq(o.id)}], forced=orca_saved(${liq(`${dir}/forced-${o.id}`)}), crossfade=${f(st.routing.crossfadeSeconds ?? 0.5)}, inserts=[ins], [${routesFor(st, o.id, usable).map(s => s.var).join(', ')}])`)
-    L.push(`${v} = ${sw}.source`, ...processing(v, st.processing))
+    L.push(`${v} = ${sw}.source`)
+    if (!k) L.push(`b0 = ${v}`)
+    const other = st.processing?.byContent
+    if (st.processing?.enabled && other?.enabled) {
+      L.push(`${v}s = ${v}`, ...processing(v, st.processing), ...processing(`${v}s`, { ...st.processing, ...other.speech, enabled: true }), `${v} = orca_by_content(mode=content_mode, ${v}, ${v}s)`)
+    } else L.push(...processing(v, st.processing))
+    if (!k) L.push(`a0 = ${v}`)
     if (d.gainDb) L.push(`${v} = limit(threshold=-1., amplify(lin_of_dB(${f(d.gainDb)}), ${v}))`)
     if (d.delaySeconds) L.push(`${v} = delay_line(${f(d.delaySeconds)}, ${v})`)
     if (st.data.customScript?.enabled) L.push(...String(st.data.customScript.code).replace(/\r/g, '').split('\n').map(x => k ? '' : x).filter(Boolean), `${v} = custom(${v})`)
@@ -173,11 +196,18 @@ export function stationScript(st: Row, ctx: Ctx): string {
     }
     L.push('')
   })
-  L.push(`orca_control(station=${liq(st.data.fallbackTitle || st.name)}, guards=[${usable.map(s => s.var).join(', ')}], switches=[${outputs.map((_, k) => `sw${k}`).join(', ')}], djs=[${djs.join(', ')}], inserts=[ins])`)
+  L.push(`orca_control(station=${liq(st.data.fallbackTitle || st.name)}, guards=[${usable.map(s => s.var).join(', ')}], switches=[${outputs.map((_, k) => `sw${k}`).join(', ')}], djs=[${djs.join(', ')}], inserts=[ins], mode=content_mode${outputs.length ? `, tap=orca_tap(name=${liq(`${dir}/tap`)}, b0, a0)` : ''})`)
   if (!outputs.length) L.push('output.dummy(blank())')
   return L.join('\n') + '\n'
 }
 
+/** Sources that arrive over more links, or as sound in a studio network, are put together by a separate small program. */
+const joined = (s: Row) => s.data.kind === 'pull' && (!!s.data.links?.length || !!s.data.sdp || /^livewire:/.test(s.data.url ?? ''))
+/** Livewire sends every channel to an address made from its number: stereo, 24 bits, 48 kHz. */
+export function livewireSdp(url: string): string {
+  const n = Number(/^livewire:\/\/(\d+)/.exec(url)?.[1] ?? 0)
+  return `v=0\no=- ${n} 1 IN IP4 0.0.0.0\ns=Livewire ${n}\nc=IN IP4 239.192.${n >> 8}.${n & 255}/32\nt=0 0\nm=audio 5004 RTP/AVP 96\na=rtpmap:96 L24/48000/2\n`
+}
 /** SRT is told to wait for the studio instead of calling it when the address has no server name. */
 const ffmpegUrl = (u: string) => /^srt:\/\/(0\.0\.0\.0|\[::\]|):/.test(u) && !/mode=/.test(u) ? `${u}${u.includes('?') ? '&' : '?'}mode=listener` : u
 
@@ -200,6 +230,7 @@ function programme(st: Row, ctx: Ctx, sources: Row[], media: Row[]) {
     sourceId: auto.id, timezone: tz, crossfadeSeconds: auto.data.autodj?.crossfadeSeconds ?? 3, artistMinutes: auto.data.autodj?.artistMinutes ?? 30, titleMinutes: auto.data.autodj?.titleMinutes ?? 120,
     playlists: ctx.playlists.filter(p => p.station_id === st.id && p.enabled).map(p => ({ id: p.id, name: p.name, ...p.data, trackIds: playlistTracks(p, music).map(m => m.id) })).concat(ads.map(c => ({ id: c.id, name: c.name, kind: 'minutes', order: 'shuffle', weight: 1, everySongs: 0, everyMinutes: c.data.everyMinutes, atMinute: 0, interrupt: false, music: false, days: c.data.weekdays, fromTime: c.data.hours?.from ?? null, toTime: c.data.hours?.to ?? null, startsAt: c.data.from, endsAt: c.data.to, trackIds: spots.filter(m => c.data.spotIds.includes(m.id)).map(m => m.id) }))),
     tracks: music.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: m.meta.artist ?? null, title: m.meta.title ?? m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: m.meta.weight ?? 1, category: m.meta.category ?? null, folder: m.meta.folder ?? '' })).concat(spots.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: null, title: m.meta.advertiser || m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: 1, category: null, folder: '', spot: true }) as never)),
+    voices: ctx.voices.filter(v => v.station_id === st.id).flatMap(v => { const m = media.find(m => m.id === v.file_id); return m ? [{ id: v.id, name: v.name, fileId: m.id, ext: fileRef(m).ext, gainDb: m.meta.gainDb ?? 0, playAt: v.play_at?.toISOString() ?? null, beforeFileId: v.before_file_id, afterFileId: v.after_file_id, ...v.data }] : [] }),
   } : null
   return { plan, windows, dj }
 }
@@ -274,7 +305,7 @@ async function context(nodeId: string): Promise<{ ctx: Ctx; stations: Row[] }> {
   const profiles = new Map((await q('select * from encoder_profiles')).map(p => [p.id as string, p]))
   const [schedule, playlists] = await Promise.all([q('select * from programmes where station_id=any($1)', [ids]), q('select * from playlists where station_id=any($1) order by position, id', [ids])])
   const campaigns = await q("select * from campaigns where status='running' and data->>'type'='broadcast' and (data->>'from')::timestamptz<=now()+interval '1 day' and (data->>'to')::timestamptz>now()")
-  return { ctx: { schedule, playlists, instances, sources, outputs, profiles, allOutputs, campaigns, edges: await edgeOutputs(nodeId) }, stations }
+  return { ctx: { schedule, playlists, instances, sources, outputs, profiles, allOutputs, campaigns, voices: await q("select * from voice_tracks where station_id=any($1) and status='ready' and (play_at is null or play_at<now()+interval '8 days') order by play_at nulls first, created_at", [ids]), edges: await edgeOutputs(nodeId) }, stations }
 }
 
 export const renderContext = (inst: Row, cert: boolean): RenderContext => ({
@@ -371,7 +402,7 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
   for (const st of stations) {
     if (!isActive(st) || !ctx.instances.length) continue
     const sources = ctx.sources.filter(s => s.station_id === st.id && s.enabled)
-    const files = [...media.filter(m => m.station_id === st.id && m.kind === 'music'), ...(sources.some(s => s.data.kind === 'autodj') ? spotsOf(campaignsOf(st, ctx), media) : [])].map(fileRef)
+    const files = [...media.filter(m => m.station_id === st.id && m.kind === 'music'), ...(sources.some(s => s.data.kind === 'autodj') ? spotsOf(campaignsOf(st, ctx), media) : []), ...media.filter(m => m.kind === 'voicetrack' && ctx.voices.some(v => v.file_id === m.id && v.station_id === st.id))].map(fileRef)
     const main = ctx.outputs.find(o => o.station_id === st.id && o.enabled && o.data.type === 'icecast' && ctx.instances.some(i => i.id === o.instance_id)), profile = main?.profile_id ? ctx.profiles.get(main.profile_id)?.data : null
     const at = main && { instanceId: main.instance_id as string, port: portOf(ctx.instances.find(i => i.id === main.instance_id)!), mountName: main.mount_name as string }
     const rec = { ...recordingDefaults, ...st.recording }, encode = rec.mode === 'encode' && rec.profileId ? ctx.profiles.get(rec.profileId)?.data ?? null : null
@@ -387,8 +418,12 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
       playlists: Object.fromEntries(sources.filter(s => s.data.kind === 'playlist').map(s => [s.id, (s.data.playlist?.fileIds ?? []).map((id: string) => files.find(x => x.id === id)).filter(Boolean).map((x: { id: string; ext: string }) => `${NODE_DATA}/stations/${st.id}/media/${x.id}${x.ext}`)])),
       sources: Object.fromEntries(sources.filter(s => s.data.kind === 'push').map(s => [s.id, { instanceId: ctx.instances[0]!.id, mountName: s.data.mountName }])),
       outputs: ctx.outputs.filter(o => o.station_id === st.id && o.enabled && (o.profile_id || o.data.type === 'hls')).map(o => o.id), ...programme(st, ctx, sources, media),
-      hls: ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.data.type === 'hls' && o.instance_id).map(o => ({ outputId: o.id, instanceId: o.instance_id, mountName: o.mount_name, segmentSeconds: o.data.hls?.segmentSeconds ?? 4, bitrateKbps: Math.max(...(o.data.hls?.bitratesKbps ?? [128])) })),
+      hls: ctx.outputs.filter(o => o.station_id === st.id && o.enabled && o.data.type === 'hls' && o.instance_id).map(o => ({ outputId: o.id, instanceId: o.instance_id, mountName: o.mount_name, segmentSeconds: o.data.hls?.segmentSeconds ?? 4, bitrateKbps: Math.max(...(o.data.hls?.bitratesKbps ?? [128])), feed: !!st.insertion?.enabled })),
+      marks: st.insertion?.enabled && st.insertion.scteIn ? Object.fromEntries(sources.filter(s => s.data.kind === 'pull' && s.data.url && !/^(livewire|rtmps?):/.test(s.data.url) && !/^srt:\/\/(0\.0\.0\.0|\[::\]|):/.test(s.data.url)).map(s => [s.id, s.data.url])) : {},
       forced: st.routing.overrides ?? [],
+      byContent: st.processing?.enabled && st.processing.byContent?.enabled ? { holdSeconds: st.processing.byContent.holdSeconds } : null,
+      quality: Object.fromEntries(sources.filter(s => !['playlist', 'autodj'].includes(s.data.kind)).map(s => { const x = s.data.quality; return [s.id, { act: !!x?.enabled, minScore: x?.minScore ?? 60, holdSeconds: x?.holdSeconds ?? 10, returnSeconds: x?.returnSeconds ?? 60 }] })),
+      joined: sources.filter(joined).map(s => s.id),
     })
   }
   return out

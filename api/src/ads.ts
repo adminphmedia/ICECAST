@@ -8,9 +8,9 @@ import { touchNode } from './compile.ts'
 import { http } from './sms.ts'
 import { cents } from './billing.ts'
 
-/** A campaign plays before the stream in the player and apps (preroll), or on air through the AutoDJ (broadcast). */
+/** A campaign plays before the stream in the player and apps (preroll), on air through the AutoDJ (broadcast), or in place of a break for each listener of HLS (insert). */
 export type CampaignData = {
-  type: 'preroll' | 'broadcast'; stationIds: string[]; from: string; to: string; weekdays: number[]; hours: { from: string; to: string } | null; spotIds: string[]; vastUrl: string | null
+  type: 'preroll' | 'broadcast' | 'insert'; stationIds: string[]; from: string; to: string; weekdays: number[]; hours: { from: string; to: string } | null; spotIds: string[]; vastUrl: string | null
   targetImpressions: number | null; maxPerListenerPerDay: number | null; countries: string[]; platforms: string[]; priority: number; price: { model: 'cpm' | 'fixed'; amount: number }; partners: { name: string; percent: number }[]
   everyMinutes: number; clickUrl: string | null
 }
@@ -56,11 +56,14 @@ export function fire(id: number, what: 'start' | 'complete'): void {
   if (t) t[what] = []
   for (const [k, v] of trackers) if (Date.now() - v.at > 3600e3) trackers.delete(k)
 }
-export type Ad = { token: string; campaignId: string; url: string; type: string; seconds: number | null; gainDb: number; clickUrl: string | null }
+export type Ad = { token: string; campaignId: string; url: string; type: string; seconds: number | null; gainDb: number; clickUrl: string | null; source?: string }
+/** What may be chosen for a break: the spot has to be ready on the server and fit into the time. */
+export type AdPick = { type: 'insert'; ready: (source: string, gainDb: number, media: { url?: string }) => boolean; source: (m: Row) => string }
 /** Chooses the advertisement for one listener who is about to start. Nothing without a campaign that fits. */
-export async function chooseAd(st: Row, tz: string, who: { ip: string; agent: string; platform: string }): Promise<Ad | null> {
+export async function chooseAd(st: Row, tz: string, who: { ip: string; agent: string; platform: string }, pick?: AdPick): Promise<Ad | null> {
+  const kind = pick?.type ?? 'preroll'
   const country = lookup(who.ip).country, visitor = visitorOf(who.ip, who.agent)
-  const rows = await q("select c.*, (select count(*) from impressions i where i.campaign_id=c.id and i.kind='preroll' and i.time>now()-interval '1 day' and i.visitor=$2) mine, (select count(*) from impressions i where i.campaign_id=c.id and i.kind='preroll') done from campaigns c where status='running' and data->>'type'='preroll' and (data->'stationIds'='[]' or data->'stationIds' ? $1)", [st.id, visitor])
+  const rows = await q("select c.*, (select count(*) from impressions i where i.campaign_id=c.id and i.kind=$3 and i.time>now()-interval '1 day' and i.visitor=$2) mine, (select count(*) from impressions i where i.campaign_id=c.id and i.kind=$3) done from campaigns c where status='running' and data->>'type'=$3 and (data->'stationIds'='[]' or data->'stationIds' ? $1)", [st.id, visitor, kind])
   const fit = rows.filter(c => { const d = c.data as CampaignData; return runsNow(d, tz) && (!d.countries.length || (country && d.countries.includes(country))) && (!d.platforms.length || d.platforms.includes(who.platform)) && (!d.maxPerListenerPerDay || c.mine < d.maxPerListenerPerDay) && (!d.targetImpressions || c.done < d.targetImpressions) })
   // The highest priority first; among equals the one that is furthest behind its plan.
   const late = (c: Row) => { const d = c.data as CampaignData, a = Date.parse(d.from), b = Date.parse(d.to); return d.targetImpressions ? c.done / d.targetImpressions - (Date.now() - a) / (b - a) : 0 }
@@ -68,13 +71,13 @@ export async function chooseAd(st: Row, tz: string, who: { ip: string; agent: st
     const d = c.data as CampaignData, add = async (spot: string | null) => (await one("insert into impressions(campaign_id,station_id,spot_id,kind,listeners,visitor,country,platform) values ($1,$2,$3,'offer',1,$4,$5,$6) returning id", [c.id, st.id, spot, visitor, country, who.platform]))!.id as number
     if (d.vastUrl) {
       const v = await readVast(d.vastUrl).catch(() => null)
-      if (!v) continue
+      if (!v || (pick && !pick.ready(v.mediaUrl, 0, { url: v.mediaUrl }))) continue
       const id = await add(null)
       trackers.set(id, { at: Date.now(), start: [...v.impression, ...v.start], complete: v.complete })
-      return { token: adToken(id), campaignId: c.id, url: v.mediaUrl, type: v.type, seconds: v.seconds, gainDb: 0, clickUrl: d.clickUrl ?? v.clickUrl }
+      return { token: adToken(id), campaignId: c.id, url: v.mediaUrl, type: v.type, seconds: v.seconds, gainDb: 0, clickUrl: d.clickUrl ?? v.clickUrl, ...(pick ? { source: v.mediaUrl } : {}) }
     }
-    const spots = await approved(d.spotIds), s = spots[Math.floor(Math.random() * spots.length)]
-    if (s) { const v = spotView(s), id = await add(s.id); return { token: adToken(id), campaignId: c.id, url: `${env.publicUrl}/api/v1/public/ads/${adToken(id)}/audio`, type: s.content_type, seconds: v.seconds, gainDb: v.gainDb, clickUrl: d.clickUrl } }
+    const spots = (await approved(d.spotIds)).filter(m => !pick || pick.ready(pick.source(m), spotView(m).gainDb, {})), s = spots[Math.floor(Math.random() * spots.length)]
+    if (s) { const v = spotView(s), id = await add(s.id); return { token: adToken(id), campaignId: c.id, url: `${env.publicUrl}/api/v1/public/ads/${adToken(id)}/audio`, type: s.content_type, seconds: v.seconds, gainDb: v.gainDb, clickUrl: d.clickUrl, ...(pick ? { source: pick.source(s) } : {}) } }
   }
   return null
 }
@@ -85,10 +88,10 @@ export function vastXml(ad: Ad | null, name = 'ORCA STREAM'): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<VAST version="4.2" xmlns="http://www.iab.com/VAST"><Ad id="${ad.campaignId}" adType="audio"><InLine><AdSystem>ORCA STREAM</AdSystem><AdTitle>${cd(name)}</AdTitle><AdServingId>${ad.token}</AdServingId><Impression>${cd(`${u}/start.gif`)}</Impression><Creatives><Creative><Linear><Duration>${pad(t / 3600)}:${pad(t / 60 % 60)}:${pad(t % 60)}</Duration><TrackingEvents><Tracking event="complete">${cd(`${u}/complete.gif`)}</Tracking></TrackingEvents>${ad.clickUrl ? `<VideoClicks><ClickThrough>${cd(ad.clickUrl)}</ClickThrough></VideoClicks>` : ''}<MediaFiles><MediaFile delivery="progressive" type="${ad.type}" width="0" height="0">${cd(ad.url)}</MediaFile></MediaFiles></Linear></Creative></Creatives></InLine></Ad></VAST>\n`
 }
 /** An advertisement counts only when the player says that it has started; each step only once. */
-export async function report(id: number, what: 'start' | 'complete'): Promise<boolean> {
-  const r = what === 'start' ? await one("update impressions set kind='preroll', time=now() where id=$1 and kind='offer' and time>now()-interval '10 minutes' returning id", [id])
+export async function report(id: number, what: 'start' | 'complete', kind: 'preroll' | 'insert' = 'preroll'): Promise<boolean> {
+  const r = what === 'start' ? await one("update impressions set kind=$2, time=now() where id=$1 and kind='offer' and time>now()-interval '10 minutes' returning id", [id, kind])
     // Nobody can hear a spot faster than it plays.
-    : await one("update impressions i set completed_at=now() where i.id=$1 and i.kind='preroll' and i.completed_at is null and i.time>now()-interval '10 minutes' and extract(epoch from now()-i.time)>=0.8*coalesce((select (m.meta->>'seconds')::float8 from media_files m where m.id=i.spot_id),0) returning id", [id])
+    : await one("update impressions i set completed_at=now() where i.id=$1 and i.kind=$2 and i.completed_at is null and i.time>now()-interval '10 minutes' and extract(epoch from now()-i.time)>=case when $2='insert' then 0.4 else 0.8 end*coalesce((select (m.meta->>'seconds')::float8 from media_files m where m.id=i.spot_id),0) returning id", [id, kind])
   if (r) fire(id, what)
   return !!r
 }
@@ -112,7 +115,7 @@ export async function adRevenue(from: Date, to: Date): Promise<{ stationId: stri
 export async function campaignStats(c: Row, from?: Date, to?: Date) {
   const d = c.data as CampaignData, a = from ?? new Date(d.from), b = to ?? new Date(Math.min(Date.now() + 1000, Math.max(Date.parse(d.to), Date.parse(d.from) + 1)))
   const [t, st, pl, day] = await Promise.all([
-    one("select coalesce(sum(listeners),0)::int n, count(*) filter (where kind='broadcast') plays, count(completed_at) c, count(*) filter (where kind='preroll') p from impressions where campaign_id=$1 and kind<>'offer' and time>=$2 and time<$3", [c.id, a, b]),
+    one("select coalesce(sum(listeners),0)::int n, count(*) filter (where kind='broadcast') plays, count(completed_at) c, count(*) filter (where kind<>'broadcast') p from impressions where campaign_id=$1 and kind<>'offer' and time>=$2 and time<$3", [c.id, a, b]),
     q("select i.station_id s, x.name, sum(listeners)::int n, count(*) plays, count(completed_at) c from impressions i left join stations x on x.id=i.station_id where campaign_id=$1 and kind<>'offer' and time>=$2 and time<$3 group by 1,2 order by 3 desc", [c.id, a, b]),
     q("select case when kind='broadcast' then 'broadcast' else coalesce(platform,'web') end p, sum(listeners)::int n from impressions where campaign_id=$1 and kind<>'offer' and time>=$2 and time<$3 group by 1 order by 2 desc", [c.id, a, b]),
     q("select to_char(time,'YYYY-MM-DD') d, sum(listeners)::int n from impressions where campaign_id=$1 and kind<>'offer' and time>=$2 and time<$3 group by 1 order by 1", [c.id, a, b]),

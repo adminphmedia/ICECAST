@@ -25,6 +25,12 @@ RUN mkdir /src && cd /src && apt-get source icecast2 && cd icecast2-*/ && for p 
  && DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; } \
  && mkdir /out && dpkg-deb -x /src/icecast2_*.deb /out
 
+# Mastering tool for processing by the server itself (GPL-3.0). Only the plugin without a window is built.
+FROM build AS masterme
+RUN git clone -q --depth 1 --recurse-submodules --shallow-submodules -b 1.3.1 https://github.com/trummerschlunk/master_me /src && cd /src \
+ && { make build/BuildInfo1.hpp build/BuildInfo2.hpp build/Logo.hpp >/dev/null 2>&1 || true; } && make -s -C plugin ladspa HAVE_OPENGL=false >/dev/null \
+ && mkdir -p /out && cp "$(find . -name 'master_me*ladspa.so' | head -1)" /out/master_me-ladspa.so
+
 FROM node:22-bookworm-slim AS deps
 WORKDIR /agent
 COPY agent/package.json agent/package-lock.json ./
@@ -38,6 +44,7 @@ RUN apt-get update \
 COPY --from=fdk /out/usr/local/lib/ /usr/local/lib/
 COPY --from=icecast /out/usr/bin/icecast2 /usr/bin/icecast2
 COPY --from=kh /out/opt/icecast-kh /opt/icecast-kh
+COPY --from=masterme /out/master_me-ladspa.so /usr/lib/ladspa/master_me-ladspa.so
 RUN ldconfig && groupadd -g 10001 orca && useradd -u 10001 -g 10001 -M -d /data -s /usr/sbin/nologin orca
 COPY orca.liq /opt/orca/orca.liq
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node

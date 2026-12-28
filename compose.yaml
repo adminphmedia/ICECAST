@@ -50,7 +50,16 @@ services:
     restart: unless-stopped
     network_mode: host
     environment: { SITE: "${SITE:-http://localhost:8081}", ACME_OPTION: "${ACME_EMAIL:+email ${ACME_EMAIL}}" }
-    volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro, web:/data]
+    volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro, ./state:/etc/orca:ro, web:/data]
     profiles: [web]
     logging: *log
-volumes: { db: {}, api: {}, node: {}, web: {} }
+  # Listening by phone. Switched on by ./phone.sh on
+  phone:
+    build: ./voip
+    restart: unless-stopped
+    network_mode: host
+    environment: { ORCA_API_URL: "http://127.0.0.1:8080", ORCA_NODE_TOKEN: "${ORCA_NODE_TOKEN}" }
+    volumes: [phone:/data]
+    profiles: [phone]
+    logging: *log
+volumes: { db: {}, api: {}, node: {}, web: {}, phone: {} }

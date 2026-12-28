@@ -30,6 +30,14 @@ import security from './routes/security.ts'
 import operations, { metrics, statusPages } from './routes/operations.ts'
 import intelligence from './routes/intelligence.ts'
 import signal, { codecPages } from './routes/signal.ts'
+import sound from './routes/sound.ts'
+import insertion, { insertionPages } from './routes/insertion.ts'
+import environment from './routes/environment.ts'
+import telephony from './routes/telephony.ts'
+import scaling from './routes/scaling.ts'
+import seals from './routes/seals.ts'
+import settlements from './routes/settlements.ts'
+import voice from './routes/voice.ts'
 import studio from './routes/studio.ts'
 import { useApp } from './actions.ts'
 import archive, { shares } from './routes/archive.ts'
@@ -67,11 +75,11 @@ export async function buildApp(): Promise<App> {
     return rep.code(500).send({ error: { code: 'internal_error', message: 'Internal error' } })
   })
 
-  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive, programme, content, network, business, ads, automation, security, operations, intelligence, signal, studio]) await api.register(r) }, { prefix: '/api/v1' })
+  await app.register(async api => { for (const r of [environment, telephony, scaling, seals, settlements, account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive, programme, content, network, business, ads, automation, security, operations, intelligence, signal, studio, sound, voice, insertion]) await api.register(r) }, { prefix: '/api/v1' })
   await app.register(publicRoutes)
   await app.register(shares)
   await app.register(pages)
-  for (const r of [listen, publicAds, mcp, metrics, statusPages, codecPages]) await app.register(r)
+  for (const r of [listen, publicAds, mcp, metrics, statusPages, codecPages, insertionPages]) await app.register(r)
   app.get('/api/v1/openapi.json', { config: { perm: 'any' }, schema: { hide: true } }, async () => app.swagger())
   await app.ready()
   useApp(app)

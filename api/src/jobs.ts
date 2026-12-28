@@ -23,6 +23,13 @@ import { tendDna, tendPrints } from './signal.ts'
 import { tendObservatory } from './observatory.ts'
 import { tendDab } from './dab.ts'
 import { tendStudio } from './routes/studio.ts'
+import { cleanInsertion, loadBreaks, tendInsertion } from './insertion.ts'
+import { tendSchedules } from './routes/programme.ts'
+import { tendScaling } from './scaling.ts'
+import { tendSeals } from './routes/seals.ts'
+import { tendSettlements } from './routes/settlements.ts'
+import { tendVoices } from './routes/voice.ts'
+import { tendSoundChecks } from './routes/sound.ts'
 
 const offline = new Set<string>()
 
@@ -32,6 +39,8 @@ async function minute(): Promise<void> {
     await q("update stations set routing=jsonb_set(routing,'{overrides}',$2) where id=$1", [s.id, JSON.stringify(s.routing.overrides.filter((o: { untilAt: string | null }) => !o.untilAt || Date.parse(o.untilAt) > Date.now()))])
     await touchNode(s.node_id)
   }
+  await tendSchedules()
+  void tendScaling().catch(e => console.error('Scaling', e))
   for (const s of await q("select distinct node_id from stations where active and expires_at between now()-interval '70 seconds' and now()")) await touchNode(s.node_id)
   await q("update commands set status='failed', error='No answer from the server', finished_at=now() where status in ('queued','running') and created_at < now()-case when kind like 'archive.%' then interval '1 hour' else interval '2 minutes' end")
   for (const n of await q('select id, name from nodes where last_seen_at is not null')) {
@@ -72,7 +81,11 @@ async function hourly(): Promise<void> {
   // Fingerprints of the broadcast are only good for as long as somebody may look for a sound.
   for (const [t, at, n] of [['prints', 'from_at', 90], ['pattern_hits', 'time', s.statsRetentionDays], ['dna_runs', 'time', 90], ['observed_changes', 'time', s.statsRetentionDays], ['ai_usage', 'day', 400]] as const) await q(`delete from ${t} where ${at} < now()-$1::interval`, [days(n)])
   await q("delete from insights where status in ('failed','rejected') and created_at < now()-interval '90 days'")
+  await tendSoundChecks()
+  await tendVoices()
+  await cleanInsertion(); await tendSettlements(); await tendSeals()
   await q("delete from sessions where expires_at<now()")
+  await q('delete from phone_calls where started_at < now()-$1::interval', [days(s.statsRetentionDays)])
   await q("delete from password_resets where expires_at<now()")
   await q("delete from commands where created_at < now()-interval '7 days'")
   await q("delete from audit_log where time < now()-interval '3 years'")
@@ -80,7 +93,8 @@ async function hourly(): Promise<void> {
 
 export function startJobs(log: FastifyBaseLogger): () => void {
   const run = (f: () => Promise<void>, ms: number) => { let busy = false; return setInterval(async () => { if (busy) return; busy = true; try { await f() } catch (err) { log.error({ err }, 'job') } finally { busy = false } }, ms) }
-  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(tendSpeech, 10_000), run(tendDna, 10_000), run(tendPrints, 15_000), run(tendObservatory, 10_000), run(tendDab, 5000), run(tendStudio, 60_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000), run(tendNetwork, 10_000), run(tendAds, 60_000), run(watchRules, 5000), run(tendBilling, 3600_000), run(tendOperations, 3600_000), run(tendShield, 20_000)]
+  const timers = [run(minute, 20_000), run(tendInsertion, 5000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(tendSpeech, 10_000), run(tendDna, 10_000), run(tendPrints, 15_000), run(tendObservatory, 10_000), run(tendDab, 5000), run(tendStudio, 60_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000), run(tendNetwork, 10_000), run(tendAds, 60_000), run(watchRules, 5000), run(tendBilling, 3600_000), run(tendOperations, 3600_000), run(tendShield, 20_000)]
+  void loadBreaks().catch(err => log.error({ err }, 'job'))
   void resetSpeech().catch(err => log.error({ err }, 'job'))
   startIntegrations()
   startAutomation()

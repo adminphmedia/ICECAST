@@ -1153,5 +1153,126 @@
    "Choose the input and format."
   ],
   "docSlug": "studio"
+ },
+ "source-quality": {
+  "title": "Switching when the quality is poor",
+  "what": "When a source is so bad that another one should play.",
+  "how": "The server gives the source a mark from 0 to 100 and shows what took points away.",
+  "steps": [
+   "Turn the switching on.",
+   "Keep the lowest mark at 60.",
+   "Watch the reasons and adjust the limit."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "studio-network": {
+  "title": "Studio network",
+  "what": "Receiving AES67 and Livewire straight from the studio.",
+  "how": "The server finds the streams that the network announces. It must be in the same network, which must let multicast through.",
+  "steps": [
+   "Click Search the studio network.",
+   "Choose a stream or paste its SDP.",
+   "Check that the source is connected."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "content-processing": {
+  "title": "Speech and music apart",
+  "what": "Different processing for the spoken word.",
+  "how": "The server recognises what is playing and changes over after a moment.",
+  "steps": [
+   "Set the processing for music.",
+   "Turn on different processing for speech and change only the differences.",
+   "Compare the sound before and after."
+  ],
+  "docSlug": "zpracovani-zvuku"
+ },
+ "voice-tracks": {
+  "title": "Voice tracks",
+  "what": "Links recorded in advance between songs.",
+  "how": "The server lays the voice over the end of one song and the start of the next and lowers the music.",
+  "steps": [
+   "Record a voice track.",
+   "Choose the songs around it or a time.",
+   "Listen to the transition and save."
+  ],
+  "docSlug": "autodj"
+ },
+ "auto-schedule": {
+  "title": "Automatic week",
+  "what": "A plan of the next week made from the past ones.",
+  "how": "It fills only free places. An edited programme becomes manual.",
+  "steps": [
+   "Choose the day and time of building.",
+   "Click Build now and check the result.",
+   "Leave it turned on."
+  ],
+  "docSlug": "program"
+ },
+ "ad-insertion": {
+  "title": "Advertisement insertion",
+  "what": "Each listener hears a different spot in a break.",
+  "how": "It works only in an HLS stream. Without a fitting spot, the original broadcast is heard.",
+  "steps": [
+   "Add an HLS output.",
+   "Confirm the rights and turn insertion on.",
+   "Create a campaign and start a test break."
+  ],
+  "docSlug": "reklama"
+ },
+ "settlements": {
+  "title": "Settlements with partners",
+  "what": "How much partners are owed for advertising.",
+  "how": "An open month is counted as it goes, a closed one does not change.",
+  "steps": [
+   "Fill in the partners in the settings.",
+   "Close the month after it ends.",
+   "Send the statement and mark the payment."
+  ],
+  "docSlug": "reklama"
+ },
+ "sealed-archive": {
+  "title": "Sealed archive",
+  "what": "Proof that recordings have not changed.",
+  "how": "Every night a list of fingerprints is made that follows the previous one.",
+  "steps": [
+   "Turn the seal on and set how long to keep.",
+   "Add a timestamp service.",
+   "Click Verify from time to time."
+  ],
+  "docSlug": "archiv"
+ },
+ "autoscaling": {
+  "title": "Adding servers automatically",
+  "what": "Another server when more listeners come.",
+  "how": "ORCA proposes or orders it within the price you set and deletes it after the peak.",
+  "steps": [
+   "Paste the token of the provider.",
+   "Set the highest price and number.",
+   "Click Try it and keep the Propose mode."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "telephony": {
+  "title": "Listening by phone",
+  "what": "A listener calls a number and hears the station.",
+  "how": "It needs a SIP trunk from an operator. The server only answers calls.",
+  "steps": [
+   "Run ./phone.sh on on the server.",
+   "Fill in the details from the operator.",
+   "Give stations to the numbers and make a call."
+  ],
+  "docSlug": "telefon"
+ },
+ "environments": {
+  "title": "Test environment",
+  "what": "A second installation for trying changes.",
+  "how": "Nothing leaves it. You move finished settings to live after a preview.",
+  "steps": [
+   "Run ./install-test.sh on the server.",
+   "Enter the address of live and an API key.",
+   "Load a station, change it and move it back."
+  ],
+  "docSlug": "zkusebni-prostredi"
  }
 }

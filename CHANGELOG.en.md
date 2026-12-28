@@ -1,5 +1,15 @@
 # What is new
 
+## 0.6.0
+- **Sources:** switching when the quality is poor, up to four links of the same programme at once, AES67 and Livewire from the studio network.
+- **Sound:** Master_Me, different processing for speech and music, comparison before and after with recordings.
+- **AutoDJ and schedule:** voice tracks with a preview of the transition, automatic building of the next week.
+- **Advertising:** insertion into HLS for each listener separately, SCTE-35 marks in and out, monthly settlements with partners.
+- **Archive:** a daily seal with a timestamp, verification and a check of the S3 lock.
+- **Servers:** adding and removing by the number of listeners, within a price limit and with approval.
+- **Listening by phone** over a SIP trunk, turned on with `./phone.sh on`.
+- **Test environment** next to the live one: `./install-test.sh`.
+
 ## 0.5.0
 - **Transcripts and AI:** what was said can be searched; watched words, summaries, questions to the archive with links to the recording, explanations of faults, a knowledge base, advice for music and a synthetic voice. Everything waits for approval and needs a key to a service.
 - **Sound comparison:** whether the input, outputs, FM and DAB+ play the same and with what delay, including levelling. Spots, jingles and songs are found by their sound.

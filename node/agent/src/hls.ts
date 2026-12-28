@@ -30,5 +30,5 @@ export function hlsStat(t: Target): MountStat | null {
 /** Folders of outputs that no longer exist. */
 export function hlsClean(keep: Set<string>): void {
   const root = `${DATA}/web/hls`
-  if (existsSync(root)) for (const d of readdirSync(root)) if (!keep.has(`/hls/${d}`)) rmSync(`${root}/${d}`, { recursive: true, force: true })
+  if (existsSync(root)) for (const d of readdirSync(root)) if (d !== '_ads' && !keep.has(`/hls/${d}`)) rmSync(`${root}/${d}`, { recursive: true, force: true })
 }

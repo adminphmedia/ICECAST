@@ -193,3 +193,33 @@ export class Meter {
   }
   reset(): void { this.blocks.fill(0); this.counts.fill(0); this.shorts.fill(0) }
 }
+
+/**
+ * Tells speech from music. Speech has short pauses between syllables and its noisiness jumps between vowels and hissing consonants;
+ * music keeps its level and its colour. One value a second, 0 = music, 1 = speech, smoothed over about four seconds.
+ */
+export class Talk {
+  value: number | null = null; detail = { pauses: 0, hiss: 0, side: 0 }
+  private e = 0; private s = 0; private z = 0; private n = 0; private was = 0; private energies: number[] = []; private sides = 0; private total = 0; private cross: number[] = []
+  push(x: Float32Array): void {
+    for (let i = 0; i + 1 < x.length; i += 2) {
+      const m = ((x[i] || 0) + (x[i + 1] || 0)) / 2, d = ((x[i] || 0) - (x[i + 1] || 0)) / 2
+      this.e += m * m; this.s += d * d; if (m > 0 !== this.was > 0) this.z++; this.was = m
+      if (++this.n < 960) continue
+      this.energies.push(this.e / 960); this.cross.push(this.z / 960); this.total += this.e; this.sides += this.s; this.e = this.s = this.z = this.n = 0
+      if (this.energies.length >= 150) this.judge()
+    }
+  }
+  /** Three seconds at a time, moved by one. */
+  private judge(): void {
+    const e = this.energies, mean = e.reduce((a, b) => a + b, 0) / e.length
+    const side = this.sides / (this.total + 1e-12); this.sides *= 2 / 3; this.total *= 2 / 3
+    if (mean > 1e-6) {
+      const pauses = e.filter(v => v < mean * 0.1).length / e.length, z = this.cross.filter((_, i) => e[i]! > mean * 0.02), zm = z.reduce((a, b) => a + b, 0) / z.length, hiss = Math.sqrt(z.reduce((a, b) => a + (b - zm) ** 2, 0) / z.length) / (zm + 0.005)
+      this.detail = { pauses, hiss, side }
+      const v = 1 / (1 + Math.exp(-(8 * (pauses - 0.2) + 8 * (hiss - 0.85) - 6 * Math.min(0.5, side))))
+      this.value = this.value === null ? v : this.value * 0.7 + v * 0.3
+    }
+    e.splice(0, 50); this.cross.splice(0, 50)
+  }
+}

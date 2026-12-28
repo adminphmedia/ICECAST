@@ -784,3 +784,80 @@ Pravidlo: když hraje záložní zdroj nebo se program odmlčí, `on-air` je `nu
 2. **Detail napojení**: co hraje s obalem, následující, pořad a moderátoři, náhled DLS se zvýrazněným interpretem a názvem, slide, RDS, stav programu (ticho, fronta, streamy, varování). Akce Nový kód a Odpojit s potvrzením.
 3. **Log odvysílaného**: tabulka s filtrem období a druhu.
 4. Nápověda stránky je v `hints.json` pod klíčem `playout`, kapitola dokumentace má slug `odbavovaci-programy`. Obojí česky i anglicky.
+
+## 21. Verze 0.6.0 [hotovo]
+
+Nic ze starší části se nezměnilo, jen přibylo. Každá část má svůj klíč v `GET /system/features`; na serveru 0.5.0 klíč chybí, stránku pak skryj.
+Společné: chyba `409 conflict` má v `path` pole, `400 validation_failed` má `fields[]`. „Přeruší“ = krátké odpojení posluchačů při uložení, zobraz stejné varování jako u zpracování zvuku.
+
+### 21.1 Zdroje: kvalita, více linek, AES67 a Livewire
+Klíče `source-quality`, `studio-network`. Pole zdroje v `POST/PUT /stations/:id/sources[/:id]` (uložení **přeruší**):
+
+| Pole | Hodnoty |
+|---|---|
+| `quality` | `null` nebo `{enabled, minScore 1–100 (60), holdSeconds 5–300 (10), returnSeconds 5–3600 (60), allowMusic (false)}` |
+| `links` | nejvýš 3 další linky téhož programu, každá `{url}` nebo `{sdp}`; jen `kind: pull` |
+| `linkLatencyMs` | 500–8000 (2000) |
+| `sdp` | text SDP pro AES67; místo `url` |
+| `url` | nově i `livewire://1` až `livewire://32767` |
+
+Ve `status` přibylo `quality {score 0–100, poor, reasons[{type, points, value}]}` (typ `drops, low-level, channel-missing, clipping, bitrate, links`; vrací se vždy, i bez zapnutého přepínání) a `links {switches, lastSwitchAt, links[{up, aligned, used, delayMs, error, restarts}]}`. Událost přepnutí má nový důvod `quality`.
+
+`POST /nodes/:id/studio-streams {seconds 3–60 (12)}` → `{items[{name, origin, address, port, codec, sampleRate, channels, sdp}]}`. Čeká po celou dobu hledání. Tlačítko **Vyhledat ve studiové síti**, výběr vyplní `sdp`. Prázdný výsledek: „Server musí být ve stejné síti jako studio.“
+
+### 21.2 Zvuk: Master_Me, řeč a hudba, srovnání
+Klíče `master-me`, `content-processing`, `processing-compare`. V `PUT /stations/:id/processing` (uložení **přeruší**) přibylo:
+- `masterMe: null | {enabled, preset: streaming|podcast|ebu-r128|speech|music, targetLufs −50..−2 | null, values {ovladač: číslo|bool}}`. Ovladače s rozsahem, jednotkou a hodnotami předvoleb vrací `GET /processing/master-me`. Vykresli je z odpovědi, nic nepiš napevno.
+- `byContent: null | {enabled, holdSeconds 2–60 (4), speech {jen změněná pole: inputGainDb, outputGainDb, normalize, compressor, highpassHz, lowpassHz, equalizer, stereoWidth, agc, multiband, masterMe}}`. Co v `speech` chybí, platí jako u hudby.
+
+`GET /stations/:id/processing/state` → `{onAir, content: music|speech, speech}`.
+
+Srovnání před a po: `POST /stations/:id/processing/compare {seconds 5–60}` → 202; `409` už běží, `502 node_offline`. `GET …/processing/comparisons` a `/:checkId` (stav `running|ready|failed`, čísla `before`/`after`: `lufs, lra, truePeak, crestDb, spectrum, correlation`), zvuk `/:checkId/before.mp3` a `after.mp3`, `DELETE /:checkId`. Drží se 30 dní. Nepřerušuje.
+
+### 21.3 Hlasové vstupy a automatický týden
+Klíče `voice-tracks`, `auto-schedule`. Nic nepřerušuje. Vstupy potřebují zdroj AutoDJ (`no_autodj`).
+- `POST /stations/:id/voice-recordings` (soubor v `file`, i WebM z prohlížeče) → `{fileId, seconds, lufs, gainDb, cueIn, cueOut, points}`.
+- `GET/POST /stations/:id/voice-tracks`, `PUT/DELETE …/:voiceId`, zvuk `…/:voiceId/audio`. Pole: `name, fileId, beforeFileId|null, afterFileId|null, playAt|null, cueIn, cueOut, gainDb|null, overlapStart 0–60 (3), overlapEnd 0–60 (5), duckDb −40..0 (−14), fadeSeconds 0.05–5 (0.6)`. Stav `ready|played|missed`; uložením odehraného se naplánuje znovu.
+- `POST …/voice-tracks/preview` se stejným tělem → `{seconds, voiceAt, afterAt, audioUrl}`.
+- Chyby polí: `fileId not_found|no_autodj`, `beforeFileId/afterFileId not_found|not_measured`, `playAt past`, `cueIn range`. Položka fronty má navíc `voiceId`.
+- `GET/PUT /stations/:id/schedule/auto {enabled, day 1–7 (7), time (20:00), presenters (false)}`, navíc `lastRunAt, lastResult {added, removed, error}`; `POST …/schedule/auto/run` hned. Pořad má `auto: bool`; ruční úprava ho převede na ruční a server ho už nepřepíše.
+
+### 21.4 Reklama pro každého posluchače a značky bloků
+Klíč `ad-insertion`. Platí jen pro **HLS**; posluchač Icecastu slyší dál jen spot před poslechem. První zapnutí krátce obnoví nastavení serveru, vysílání nepřeruší.
+- Kampaň má nový `type: insert`.
+- `GET/PUT /stations/:id/ad-insertion`: `enabled, rightsConfirmed, maxBreakSeconds 10–900 (240), fromPlayout (true), fromCampaigns (true), titlePatterns[] , titleSeconds 10–900 (120), scteIn, scteDelaySeconds 0–60 (3), scteOut`. Navíc: `configured, missing[hls_output|rights], confirmedBy, confirmedAt, running, url, markedUrl, listeners, activeBreak, spots[{id, name, ready, error}]`. Chyby: `rightsConfirmed required`, `enabled no_hls`.
+- `GET /stations/:id/ad-breaks` (stránkované: `from, to, seconds, open, source: button|api|playout|campaign|title|scte35, note, createdBy, inserted`), `POST {seconds 5–900|null, inSeconds 0–3600, note}` → 201, `POST /stations/:id/ad-breaks/end` (404, když nic neběží). Obojí chce `routing:switch`.
+- Veřejný stream má u HLS `url` s vkládáním a nové `fallbackUrl` na přímé vysílání. Vlastní přehrávač při fatální chybě přejde na `fallbackUrl`.
+- Tlačítka: **Spustit reklamní blok**, **Ukončit blok**, zaškrtnutí **Potvrzuji, že smíme reklamu ve vysílání nahrazovat**.
+
+### 21.5 Vyúčtování partnerům
+Klíč `settlements`, práva `ads:read`/`ads:write`.
+- `GET /ads/settlements?month=RRRR-MM` → `{month, over, items[{id|null, partner, status: open|closed|paid, number, amount, currency, lines[{campaign, impressions, revenue, percent, amount}], closedAt, closedBy, paidOn, reference, sentAt}]}`. Otevřené se počítají průběžně a nemají `id`.
+- `POST /ads/settlements/close {month, partners[]|null}` (409, dokud měsíc neskončil), `POST /:id/paid {paidOn|null, reference}`, `POST /:id/send` (409 bez e-mailu), `DELETE /:id` znovu otevře (409 u vyplaceného).
+- Výpis `GET /:id/export?format=pdf|xlsx|csv&lang`, u otevřeného `GET /ads/settlements/preview?month&partner`.
+- `GET/PUT /ads/settlements/settings {autoClose, closeDay 1–28 (3), partners[{name, email|null, account, note, sendStatement}]}`. Jméno musí být stejné jako u kampaně.
+
+### 21.6 Zapečetěný archiv
+Klíč `sealed-archive`. Nepřerušuje.
+- `GET/PUT /stations/:id/archive/sealing {enabled, keepDays 1–3650}`; navíc `lists, stamped, copied, lastAt, keepUntil, timestamping, storage, lockDays, advice[no_s3|no_lock|lock_shorter|no_timestamps|only_local]`. Chyby `not_recording`, `keepDays range` (delší než uchovávání). Dokud je zapnuto, `PUT …/recording` vrací `sealed` při vypnutí nahrávání nebo kratším uchovávání.
+- `GET …/archive/seals` (stránkované), `POST …/archive/seals` zapečetí hned (`409 nothing_new`), `POST …/archive/seals/verify` → `{ok, lists, files, problems[{number, day, type: changed|missing_list|broken_chain|missing_file|changed_file, path}]}`.
+- Soubory `…/archive/seals/:sealId/manifest.json` a `timestamp.tsr`.
+- `GET/PUT /archive/timestamping {url|null, username, password}`, `POST …/test` → `{ok, time, error}`. Zkouška úložiště vrací u serveru navíc `lock: true|false|null`.
+
+### 21.7 Automatické přidávání serverů
+Klíč `autoscaling`, `system:read`/`system:write`.
+- `GET/PUT /autoscaling`: `enabled, mode: propose|automatic, provider: hetzner|webhook, serverType, location, image, sshKeyIds[], webhookUrl, costPerServer, secret, maxServers 1–20 (2), maxMonthlyCost (20), addAtPercent 30–95 (75), addAfterMinutes 1–60 (5), removeAtPercent 5–70 (35), removeAfterMinutes 10–1440 (60), keepHours 1–168 (2), listenersPerServer|null, stationIds[] (prázdné = všechny), nameSuffix|null, repository`. Navíc `configured, missing[token|webhook|price|public_url], currency, now {servers, monthlyCost, limit: servers|cost|null, load {percent, nodes[{name, listeners, limit, percent, because}]}}`.
+- `POST /autoscaling/test` se stejným tělem → `{ok, monthlyCost, serversWithinLimit, script, error}`. Nic neobjedná.
+- `GET /autoscaling/servers` (stránkované; stav `proposed, creating, installing, ready, draining, deleting, deleted, failed, rejected, expired`), `POST {confirm: true}`, `/:id/approve`, `/:id/reject`, `/:id/remove {confirm: true, minutes 0–720 (15)}`. `409 limit` přes strop, `502 provider_error`.
+- Nový druh incidentu `capacity`. **Schválit** a **Přidat server** stojí peníze: v potvrzení ukaž `monthlyCost`.
+
+### 21.8 Poslech po telefonu
+Klíč `telephony`, `system:read`/`system:write`. Vysílání nepřerušuje.
+- `GET/PUT /telephony {enabled, trunk: null|{host, port (5060), transport: udp|tcp, register (true), username, password, addresses[]}, lines[{number: číslice nebo "*", stationId|null, greetingFileId|null, menu[{digit 0–9, stationId}]}], maxCalls 1–100 (10), maxMinutes 1–720 (120), listenPort (5060)}`. Navíc `configured, missing[trunk|lines|service], command, status {running, registered|null, error, active[{stationId, seconds}]}`. Když chybí `service`, ukaž příkaz z `command`.
+- `GET /telephony/calls` (stránkované: `number, station, caller` bez posledních tří číslic, `startedAt, seconds`), `GET /telephony/summary?days=30`.
+
+### 21.9 Zkušební prostředí
+Klíč `environments`.
+- `GET /environment` pro každého přihlášeného: `{name: production|test, production: null|{url, apiKey}, configured, blocked[{at, host, what}], allowed[], command}`. Při `test` ukaž nahoře trvalý pruh **Zkušební prostředí**.
+- Jen v testu (jinde `409 not_test`): `PUT /environment/production {url, apiKey} | null`, `POST /environment/pull {slugs|null, dryRun (true)}`, `POST /environment/promote {slugs[], dryRun (true), confirm}`. Obojí vrací `{create[], update[], errors[]}`. Nejdřív náhled, pak potvrzení. `502 production_unreachable|production_refused`.
+- Jedno UI může mít obě prostředí: přepínač jen mění adresu API, přihlášení je pro každé zvlášť. Klíč v ostrém potřebuje práva `stations:read` a `stations:write`.

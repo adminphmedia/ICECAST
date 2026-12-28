@@ -1,0 +1,55 @@
+# Web server of the test environment. HTTPS is made by the web server of the real installation in front of it.
+{
+	admin off
+	auto_https off
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+(orca) {
+	@api path /api/* /player /player/* /share/* /listen/* /status /status/* /mcp /podcasts/* /radiodns/* /codec-test/* /ssai/*
+	handle @api {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+	# Further Icecast instances: /_8010/mount
+	@instance path_regexp inst ^/_(80[0-7][0-9])(/.*)$
+	handle @instance {
+		# Sorted by Caddy: the rewrite comes first, so this sees the address without /_8010.
+		rewrite * {re.inst.2}
+		@admin path /admin*
+		respond @admin 404
+		reverse_proxy node:{re.inst.1} {
+			flush_interval -1
+			transport http {
+				keepalive off
+			}
+		}
+	}
+	# The administration of Icecast is reachable through the API only.
+	handle /admin* {
+		respond 404
+	}
+	# Pieces of HLS can be kept by caches, the list of them cannot.
+	@hls path /hls/*
+	header @hls Access-Control-Allow-Origin *
+	@list path /hls/*.m3u8
+	header @list Cache-Control no-cache
+	@piece path /hls/*.ts
+	header @piece Cache-Control "public, max-age=300"
+	handle {
+		reverse_proxy node:8000 {
+			flush_interval -1
+			# Icecast keeps the address of the first listener for a whole connection, so every listener gets a new one.
+			transport http {
+				keepalive off
+			}
+		}
+	}
+}
+
+:80 {
+	import orca
+}

@@ -44,3 +44,13 @@ The server needs room only for the time the NAS may be away. When its disk is 97
 
 ## S3
 Instead of a NAS you can use storage compatible with S3. The option **Immutable** locks every file for a number of days, so that not even the administrator can delete it. The bucket must have Object Lock turned on.
+
+## Sealed archive
+A seal proves that a recording has not changed since it was stored. Every night the server writes the fingerprints of all files of the day to a list. Each list contains the fingerprint of the previous one, so not even one day can be replaced quietly.
+
+1. In **Archive → Seal**, turn on **Seal the archive** and set how long recordings must be kept. It cannot be longer than the retention of the archive.
+2. Add a **timestamp service** (RFC 3161). Without it the seal proves only the order, not a time confirmed by someone else.
+3. To protect against deletion, use S3 with Object Lock turned on.
+4. Click **Verify** at any time. The server counts the fingerprints again and shows which file is missing or changed.
+
+While the seal is on, recording cannot be turned off and retention cannot be shortened. The page tells you what is still missing. Ask a lawyer whether it is enough as evidence for an authority or a court.

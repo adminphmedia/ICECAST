@@ -16,6 +16,8 @@ import { mediaPath } from '../media.ts'
 import { env } from '../env.ts'
 import { metadataOf, offer } from '../metadata.ts'
 import { MIME, storeClip } from '../clips.ts'
+import { endBreak, Feed, insertionOf, setFeed, startBreak, titleBreak } from '../insertion.ts'
+import { voiceEvent } from './voice.ts'
 import { speechPath } from '../speech.ts'
 import { spotOnAir } from '../ads.ts'
 import { agentProblem, recordGap } from '../incidents.ts'
@@ -104,6 +106,7 @@ export default async function (app: App) {
       await new Promise<void>(r => { const done = () => { clearTimeout(t); bus.off(`wake:${n.id}`, done); r() }, t = setTimeout(done, Math.max(1, until - Date.now())); bus.on(`wake:${n.id}`, done) })
     }
   })
+  app.post('/agent/hls', { ...pub, schema: { hide: true, body: Feed } }, async req => { const n = await nodeOf(req); if (!await one('select 1 from stations where id=$1 and node_id=$2', [req.body.stationId, n.id])) throw notFound(); await setFeed(req.body); return { ok: true } })
   app.post('/agent/levels', { ...pub, schema: { hide: true } }, async req => { await nodeOf(req); bus.emit('levels', (req.body as { frames: LevelFrame[] }).frames); return { ok: true } })
   await app.register(async plugin => {
     const up = plugin as App
@@ -124,7 +127,7 @@ export default async function (app: App) {
     up.post('/agent/audio/:id', { ...pub, bodyLimit: 500 << 20, schema: { hide: true, params: Id } }, async req => {
       await nodeOf(req)
       const id = req.params.id
-      if (!await one("select 1 from transcripts where id=$1 and status='working' union all select 1 from codec_tests where status='preparing' and data->'variants' @> $2::jsonb", [id, JSON.stringify([{ id }])])) { (req.body as Readable).resume(); throw notFound() }
+      if (!await one("select 1 from transcripts where id=$1 and status='working' union all select 1 from codec_tests where status='preparing' and data->'variants' @> $2::jsonb union all select 1 from sound_checks where status='working' and $1::text in (data->'uploads'->>'before', data->'uploads'->>'after') union all select 1 from uploads where id=$1", [id, JSON.stringify([{ id }])])) { (req.body as Readable).resume(); throw notFound() }
       await mkdir(`${env.dataDir}/speech`, { recursive: true })
       await pipeline(req.body as Readable, createWriteStream(`${speechPath(id)}.part`)); await rename(`${speechPath(id)}.part`, speechPath(id))
       return { ok: true }
@@ -168,6 +171,7 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       const st = (await one('select * from stations where id=$1', [stationId]))!
       // The engine shows the name of the station while nothing has a title. That is not a song.
       if (!artist && title === st.name) return
+      await titleBreak(st, artist ? `${artist} - ${title}` : title, time)
       const listeners = listenersOf(st, outs)
       const song = playing.get(stationId), stream = metadataOf(st).inputs.find(i => i.type === 'icy')
       // A song of the AutoDJ is known in detail from the library.
@@ -175,11 +179,21 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       if (stream) await offer(st, stream.id, { artist, title, ...known }, time, listeners)
       return
     }
+    case 'ad-mark': {
+      const st = stationId && await one('select * from stations where id=$1', [stationId]); if (!st) return
+      const s = insertionOf(st), at = new Date(time.getTime() + s.scteDelaySeconds * 1000); if (!s.enabled || !s.scteIn) return
+      if (e.out) await startBreak(st, { at, seconds: typeof e.seconds === 'number' ? e.seconds : null, source: 'scte35', note: `SCTE-35 ${e.eventId ?? ''}` })
+      // The end counts from its moment, also when it is still to come.
+      else setTimeout(() => void endBreak(st.id, at, ['scte35']).catch(() => {}), Math.max(0, at.getTime() - Date.now()))
+      return
+    }
+    case 'voice-played': case 'voice-missed': if (stationId) await voiceEvent(stationId, str('voiceId'), e.kind === 'voice-played', time, str('error') || null); return
     case 'dj-track': {
       const f = stationId && await one("select m.*, s.slug, s.data sdata from media_files m join stations s on s.id=$2 where m.id=$1 and (m.station_id=s.id or m.kind='spot')", [known(e.trackId), stationId]), by = str('by')
       if (!f) return
       if (f.kind === 'spot') {
-        const st = (await one('select * from stations where id=$1', [stationId]))!, outs = await q('select id, instance_id, mount_name from outputs where station_id=$1 and enabled', [stationId])
+        const st = (await one('select * from stations where id=$1', [stationId]))!, outs = await q('select id, instance_id, mount_name from outputs where station_id=$1 and enabled', [stationId]), ins = insertionOf(st)
+        if (ins.enabled && ins.fromCampaigns && f.meta.seconds) await startBreak(st, { at: time, seconds: (f.meta.cueOut ?? f.meta.seconds) - (f.meta.cueIn ?? 0), source: 'campaign', note: f.meta.title ?? f.name })
         return spotOnAir(st.id, known(e.playlistId), f.id, time, listenersOf(st, outs))
       }
       if (by.startsWith('request:')) await q("update song_requests set status='played' where id=$1", [known(by.slice(8))])

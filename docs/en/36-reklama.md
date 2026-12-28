@@ -21,4 +21,24 @@ Every play has its time, station, spot, number of listeners and, before listenin
 ## Advertising networks
 Enter the VAST address of the network instead of your own spot and try it with the button. When the network has no advertisement, the listener hears the stream at once.
 
-The server cannot insert advertisements into the middle of a live stream for each listener separately.
+## Different advertisements for each listener
+During an advertising break each listener can hear a different spot. It works only in an **HLS** stream. People listening to Icecast still hear what the studio plays, and the spot before listening.
+
+1. Add an HLS output with 2-second segments to the station. With longer segments the start of the break is less exact.
+2. In **Advertising → Insertion into the broadcast**, confirm that you may replace advertisements in the broadcast, and turn it on.
+3. Create a campaign of the type **Inserted into the broadcast**.
+4. Choose what starts a break: the **Start an advertising break** button, the playout program, an AutoDJ campaign, a song title (such as "Advertisement") or an SCTE-35 mark in the incoming stream.
+
+When there is no spot for a listener, the original broadcast is heard. A break without a stated length ends after the time you set at the latest. If the insertion fails, the player goes to the direct stream.
+
+**Marks for partners:** with **Send marks** on, a partner finds a stream with SCTE-35 marks at `/ssai/station/marked.m3u8` and inserts its own advertisements.
+
+## Monthly settlements with partners
+**Advertising → Settlements** shows how much each partner is owed for the month.
+
+1. Fill in the partners in the settings: the same name as in the campaign, an e-mail address and an account.
+2. After the end of the month, click **Close the month**, or let the server close it on a set day.
+3. Download the statement as PDF, XLSX or CSV, or send it by e-mail.
+4. After paying, click **Mark as paid**.
+
+Closed amounts do not change any more. A settlement that has not been paid can be opened again. The statement is a basis for accounting, not a tax document.

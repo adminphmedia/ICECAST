@@ -8,7 +8,7 @@ import { isIP, type Socket } from 'node:net'
 import type { TLSSocket } from 'node:tls'
 import { isMainThread, parentPort } from 'node:worker_threads'
 import type { LevelFrame, LevelMinute, MonitorReport, MonitorTarget, ProbeReport, ProbeTarget, ProblemType } from '../../../api/src/monitoring.ts'
-import { Meter, type Second } from './dsp.ts'
+import { Meter, Talk, type Second } from './dsp.ts'
 import { Tracker } from './rules.ts'
 import { DATA } from './util.ts'
 
@@ -28,7 +28,7 @@ let watched = new Set<string>(), watchUntil = 0, frames: LevelFrame[] = []
 
 class Monitor {
   t: WorkerTarget; tracker: Tracker
-  private stopped = false; private req: ReturnType<typeof httpRequest> | null = null; private ff: ChildProcess | null = null; private meter = new Meter()
+  private stopped = false; private req: ReturnType<typeof httpRequest> | null = null; private ff: ChildProcess | null = null; private meter = new Meter(); private talk = new Talk()
   private last: Second | null = null; private lastSecondAt = 0; private lastByteAt = 0; private everReceived = 0; private began = Date.now(); private pause = 1000
   private info = { since: null as string | null, httpStatus: null as number | null, connectMs: null as number | null, firstByteMs: null as number | null, firstAudioMs: null as number | null, error: null as string | null, codec: null as string | null, sampleRate: null as number | null, channels: null as number | null, decodeErrors: 0 }
   private ring: { at: number; b: Buffer }[] = []; private ringBytes = 0; private head: Buffer = Buffer.alloc(0)
@@ -76,7 +76,8 @@ class Monitor {
         i.firstAudioMs ??= Date.now() - t0
         const all = rest.length ? Buffer.concat([rest, d]) : d, n = all.length - all.length % 8
         rest = Buffer.from(all.subarray(n))
-        this.meter.push(new Float32Array(all.buffer.slice(all.byteOffset, all.byteOffset + n)))
+        const x = new Float32Array(all.buffer.slice(all.byteOffset, all.byteOffset + n))
+        this.meter.push(x); this.talk.push(x)
       })
       ff.stderr!.on('data', (d: Buffer) => {
         const text = d.toString(), a = /Stream #0.*?Audio: (\w+)[^,]*, (\d+) Hz, ([\w.]+)/.exec(text)
@@ -146,7 +147,7 @@ class Monitor {
     return {
       id: this.t.stationId, mountName: this.target.mountName, receiving: now - this.lastByteAt < 4000, ...i, reconnects: this.drops.length, decodeErrors, bitrateKbps: this.bitrate(), ...(fresh ? this.meter.summary() : { lufsI: null, lra: null }),
       lufsM: s?.lufsM ?? null, lufsS: s?.lufsS ?? null, rmsL: s?.rmsL ?? null, rmsR: s?.rmsR ?? null, peakL: s?.peakL ?? null, peakR: s?.peakR ?? null, truePeak: s?.truePeak ?? null, correlation: s?.correlation ?? null, clipped: s?.clipped ?? null, hum: s?.hum ?? null,
-      spectrum: fresh ? this.meter.spectrum : [], problems: this.tracker.active(),
+      speech: fresh && this.talk.value !== null ? Math.round(this.talk.value * 100) / 100 : null, spectrum: fresh ? this.meter.spectrum : [], problems: this.tracker.active(),
     }
   }
   /** Saves the sound from before the problem until 45 s after it was noticed. */

@@ -1,6 +1,6 @@
 import { q, type Row } from './db.ts'
 import { maskIp } from './auth.ts'
-import { instanceReport, listenersOf, live, nodeOnline, nodeReport, nowPlaying, stationReport, type LiveListenerRaw, type MountStat } from './live.ts'
+import { instanceReport, listenersOf, live, nodeOnline, nodeReport, nowPlaying, stationReport, type LinkReport, type LiveListenerRaw, type MountStat, type SourceQuality } from './live.ts'
 import { lookup, playerOf } from './geo.ts'
 import { routesFor } from './compile.ts'
 import type { IcecastConfig } from './icecast.ts'
@@ -81,11 +81,11 @@ export function stationLive(st: Row, sources: Row[], outputs: Row[]): StationLiv
 }
 
 export function sourceState(st: Row, s: Row | undefined) {
-  const none = { state: 'offline' as 'connected' | 'connecting' | 'silent' | 'offline', since: null as string | null, codec: null as string | null, bitrateKbps: null as number | null, sampleRate: null as number | null, channels: null as number | null, ip: null as string | null, userAgent: null as string | null, lastError: null as string | null }
+  const none = { state: 'offline' as 'connected' | 'connecting' | 'silent' | 'offline', since: null as string | null, codec: null as string | null, bitrateKbps: null as number | null, sampleRate: null as number | null, channels: null as number | null, ip: null as string | null, userAgent: null as string | null, lastError: null as string | null, quality: null as SourceQuality | null, links: null as LinkReport | null }
   if (!s) return none
   const rep = stationReport(st.node_id, st.id)?.sources[s.id]
   const mount = s.data.kind === 'push' ? [...live.entries()].filter(([n]) => n === st.node_id && nodeOnline(n)).flatMap(([, r]) => r.instances.flatMap(i => i.mounts)).find(m => m.mountName === s.data.mountName && m.online) : undefined
   const state = rep?.up ? 'connected' : mount ? 'silent' : s.data.kind === 'pull' && rep && s.enabled ? 'connecting' : 'offline'
-  return { state: state as typeof none.state, since: mount?.startedAt ?? rep?.since ?? null, codec: mount?.contentType ? codecOf(mount.contentType, mount.subtype) : null, bitrateKbps: mount?.bitrateKbps ?? null, sampleRate: mount?.sampleRate ?? null, channels: mount?.channels ?? null, ip: mount?.sourceIp ?? null, userAgent: mount?.sourceAgent ?? null, lastError: rep?.held ? 'too_many_outages' : rep?.lastError ?? null }
+  return { state: state as typeof none.state, since: mount?.startedAt ?? rep?.since ?? null, codec: mount?.contentType ? codecOf(mount.contentType, mount.subtype) : null, bitrateKbps: mount?.bitrateKbps ?? null, sampleRate: mount?.sampleRate ?? null, channels: mount?.channels ?? null, ip: mount?.sourceIp ?? null, userAgent: mount?.sourceAgent ?? null, lastError: rep?.held ? 'too_many_outages' : rep?.lastError ?? null, quality: rep?.quality ?? null, links: rep?.links ?? null }
 }
 export const codecOf = (type: string, sub: string | null) => /mpeg/.test(type) ? 'mp3' : /aac/.test(type) ? 'aac' : /ogg/.test(type) ? (sub?.toLowerCase().split('/')[0] || 'ogg') : type

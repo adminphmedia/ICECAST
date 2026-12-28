@@ -23,8 +23,9 @@ if [ -n "$D" ]; then set_ SITE "$D"; set_ PUBLIC_URL "https://$D"; else set_ SIT
 
 sh deploy/prepare.sh
 echo "Building, the first time takes several minutes..."
-docker compose --profile web build --quiet
-docker compose --profile web up -d --remove-orphans
+P="$([ "$(get ORCA_PHONE)" = 1 ] && echo "--profile phone" || true)"
+docker compose --profile web $P build --quiet
+docker compose --profile web $P up -d --remove-orphans
 i=0; until docker compose exec -T api node -e "fetch('http://127.0.0.1:8080/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null; do i=$((i+1)); [ $i -lt 60 ] || { echo "The API did not start:"; docker compose logs --tail 30 api; exit 1; }; sleep 2; done
 
 # Once a day the server finds out whether a newer version exists. It only looks; updating is up to you.

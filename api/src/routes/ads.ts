@@ -16,7 +16,7 @@ import { rm } from 'node:fs/promises'
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
 const Body = z.object({
-  name: z.string().trim().min(1).max(200), advertiser: z.string().max(200).default(''), type: z.enum(['preroll', 'broadcast']), stationIds: z.array(z.uuid()).max(1000).default([]), from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }),
+  name: z.string().trim().min(1).max(200), advertiser: z.string().max(200).default(''), type: z.enum(['preroll', 'broadcast', 'insert']), stationIds: z.array(z.uuid()).max(1000).default([]), from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }),
   weekdays: z.array(z.number().int().min(1).max(7)).max(7).default([]), hours: z.object({ from: time, to: time }).nullable().default(null), spotIds: z.array(z.uuid()).max(100).default([]), vastUrl: z.url({ protocol: /^https?$/ }).max(2000).nullable().default(null),
   targetImpressions: z.number().int().positive().nullable().default(null), maxPerListenerPerDay: z.number().int().min(1).max(100).nullable().default(null), countries: z.array(z.string().regex(/^[A-Z]{2}$/)).max(250).default([]), platforms: z.array(z.string().regex(/^[a-z0-9-]{1,30}$/)).max(20).default([]),
   priority: z.number().int().min(1).max(10).default(5), price: z.object({ model: z.enum(['cpm', 'fixed']), amount: z.number().min(0).max(1e9) }).default({ model: 'cpm', amount: 0 }), partners: z.array(z.object({ name: z.string().min(1).max(200), percent: z.number().min(0).max(100) })).max(20).default([]),
@@ -24,8 +24,8 @@ const Body = z.object({
 })
 const view = async (c: Row) => { const s = await campaignStats(c); return { id: c.id, name: c.name, advertiser: c.advertiser, status: c.status, createdAt: c.created_at, ...c.data as CampaignData, impressions: s.impressions, completed: s.completed, progress: s.progress, revenue: s.revenue } }
 const L = {
-  cs: { title: 'Reklamní kampaň', summary: 'Přehled', key: 'Ukazatel', value: 'Hodnota', impressions: 'Zobrazení', plays: 'Odvysílání', completed: 'Dokončená přehrání', station: 'Stanice', day: 'Den', byDay: 'Po dnech', byStation: 'Podle stanic', proof: 'Doklad o odvysílání', time: 'Čas', spot: 'Spot', listeners: 'Posluchači', done: 'Dohráno', yes: 'ano', no: 'ne', kind: 'Druh', broadcast: 'vysílání', preroll: 'před spuštěním' },
-  en: { title: 'Advertising campaign', summary: 'Overview', key: 'Metric', value: 'Value', impressions: 'Impressions', plays: 'Times on air', completed: 'Completed plays', station: 'Station', day: 'Day', byDay: 'By day', byStation: 'By station', proof: 'Proof of play', time: 'Time', spot: 'Spot', listeners: 'Listeners', done: 'Completed', yes: 'yes', no: 'no', kind: 'Kind', broadcast: 'on air', preroll: 'pre-roll' },
+  cs: { title: 'Reklamní kampaň', summary: 'Přehled', key: 'Ukazatel', value: 'Hodnota', impressions: 'Zobrazení', plays: 'Odvysílání', completed: 'Dokončená přehrání', station: 'Stanice', day: 'Den', byDay: 'Po dnech', byStation: 'Podle stanic', proof: 'Doklad o odvysílání', time: 'Čas', spot: 'Spot', listeners: 'Posluchači', done: 'Dohráno', yes: 'ano', no: 'ne', kind: 'Druh', broadcast: 'vysílání', preroll: 'před spuštěním', insert: 'v přestávce' },
+  en: { title: 'Advertising campaign', summary: 'Overview', key: 'Metric', value: 'Value', impressions: 'Impressions', plays: 'Times on air', completed: 'Completed plays', station: 'Station', day: 'Day', byDay: 'By day', byStation: 'By station', proof: 'Proof of play', time: 'Time', spot: 'Spot', listeners: 'Listeners', done: 'Completed', yes: 'yes', no: 'no', kind: 'Kind', broadcast: 'on air', preroll: 'pre-roll', insert: 'in a break' },
 }
 
 export default async function (app: App) {
@@ -33,7 +33,7 @@ export default async function (app: App) {
   const of = async (id: string) => { const c = await one('select * from campaigns where id=$1', [id]); if (!c) throw notFound(); return c }
   const checked = async (b: z.infer<typeof Body>) => {
     if (Date.parse(b.from) >= Date.parse(b.to)) throw invalid('to', 'range', 'The end must be after the start')
-    if (b.type === 'broadcast' && b.vastUrl) throw invalid('vastUrl', 'not_supported', 'A network can only fill the place before the stream')
+    if (b.type === 'broadcast' && b.vastUrl) throw invalid('vastUrl', 'not_supported', 'A network can only fill places that every listener has for themselves')
     if (b.partners.reduce((n, p) => n + p.percent, 0) > 100) throw invalid('partners', 'range', 'The shares are more than 100 %')
     if (b.spotIds.length !== (await q("select 1 from media_files where id=any($1) and kind='spot'", [b.spotIds])).length) throw invalid('spotIds', 'not_found', 'Unknown spot')
     const { name, advertiser, ...data } = b
@@ -64,7 +64,9 @@ export default async function (app: App) {
     const b = req.body, ids = b.stationIds.length ? b.stationIds : (await q('select id from stations where active')).map(s => s.id as string), to = new Date(), from = new Date(to.getTime() - 28 * 86400e3), s = await summary(ids, from, to), first = (await one('select min(bucket) t from samples where station_id=any($1) and bucket>=$2', [ids, from]))?.t as Date | null
     const known = first ? Math.max(1 / 24, (to.getTime() - first.getTime()) / 86400e3) : 0, days = (Date.parse(b.to) - Math.max(Date.now(), Date.parse(b.from))) / 86400e3 * (b.weekdays.length || 7) / 7
     let day = 24; if (b.hours) { const h = (t: string) => Number(t.slice(0, 2)) + Number(t.slice(3)) / 60; day = ((h(b.hours.to) - h(b.hours.from)) + 24) % 24 || 24 }
-    const perDay = !known ? 0 : b.type === 'broadcast' ? s.averageListeners * day * 60 / b.everyMinutes : s.sessions / known * day / 24
+    // Every break of the last four weeks is one chance for everybody who was listening.
+    const spots = b.type === 'insert' ? Number((await one('select count(*) n from ad_breaks where station_id=any($1) and from_at>=$2', [ids, from]))!.n) / Math.max(1, known) / ids.length : 0
+    const perDay = !known ? 0 : b.type === 'insert' ? s.averageListeners * spots * day / 24 : b.type === 'broadcast' ? s.averageListeners * day * 60 / b.everyMinutes : s.sessions / known * day / 24
     return { impressions: Math.round(Math.max(0, days) * perDay), basedOnDays: Math.floor(known), reliable: known >= 7 }
   })
   app.get('/campaigns/:id/report', { ...R, schema: { params: Id, querystring: Range } }, async req => { const c = await of(req.params.id); return { ...await view(c), ...await campaignStats(c, req.query.from ? new Date(req.query.from) : undefined, req.query.to ? new Date(req.query.to) : undefined) } })
@@ -74,7 +76,7 @@ export default async function (app: App) {
     const c = await of(req.params.id), s = await campaignStats(c), lang = req.query.lang, t = L[lang], tz = (await settings()).timezone, when = (d: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz, dateStyle: 'short', timeStyle: 'medium' }).format(d), rows = await q(`select ${SELECT} from ${PROOF} order by i.time limit 20000`, [c.id]), block = 'summary' as const
     const body = await render(req.query.format, `${t.title}: ${c.name}`, `${c.advertiser || '–'} · ${when(s.from).slice(0, 10)} – ${when(new Date(s.to.getTime() - 1000)).slice(0, 10)}`, [
       { block, title: t.summary, head: [t.key, t.value], rows: [[t.impressions, s.impressions], ...(c.data.type === 'broadcast' ? [[t.plays, s.plays]] : [[t.completed, s.completed]])] }, { block, title: t.byStation, head: [t.station, t.plays, t.impressions], rows: s.byStation.map(r => [r.name, r.plays, r.impressions]) },
-      { block, title: t.byDay, head: [t.day, t.impressions], rows: s.byDay.map(r => [r.day, r.impressions]) }, { block, title: t.proof, head: [t.time, t.station, t.spot, t.kind, t.listeners, t.done], rows: rows.map(r => [when(r.time), r.station, r.spot, r.kind === 'broadcast' ? t.broadcast : t.preroll, r.listeners, r.kind === 'broadcast' ? null : r.completed_at ? t.yes : t.no]) },
+      { block, title: t.byDay, head: [t.day, t.impressions], rows: s.byDay.map(r => [r.day, r.impressions]) }, { block, title: t.proof, head: [t.time, t.station, t.spot, t.kind, t.listeners, t.done], rows: rows.map(r => [when(r.time), r.station, r.spot, t[r.kind as 'preroll'] ?? r.kind, r.listeners, r.kind === 'broadcast' ? null : r.completed_at ? t.yes : t.no]) },
     ], lang)
     rep.type(TYPES[req.query.format]).header('Content-Disposition', `attachment; filename="${fileName(c.name)}.${req.query.format}"`)
     return rep.send(body)

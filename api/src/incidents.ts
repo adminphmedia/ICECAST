@@ -126,7 +126,7 @@ async function look(general: MonitoringSettings): Promise<{ found: Found[]; froz
 
 export async function checkProblems(): Promise<void> {
   const general = await monitoringSettings(), { found, frozen } = await look(general), now = Date.now(), seen = new Set<string>()
-  const open = await q("select id, type, station_id, node_id from problems where origin='api' and ended_at is null")
+  const open = await q("select id, type, station_id, node_id from problems where origin='api' and type<>'capacity' and ended_at is null")
   for (const f of found) {
     const key = `${f.type}|${f.stationId}|${f.nodeId}`
     if (!f.rule.enabled || seen.has(key)) continue

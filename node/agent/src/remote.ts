@@ -19,12 +19,12 @@ async function sh(script: string, args: string[], ms: number): Promise<string> {
 }
 
 export async function put(s: ArchiveStorage, key: string, file: string, sha256: string): Promise<void> {
-  if (s.type === 's3') return call(s, 'PUT', key, { path: file, sha256 })
+  if (s.type === 's3') return void await call(s, 'PUT', key, { path: file, sha256 })
   // Finished under another name, checked, then renamed: a half-copied file never looks like a recording.
   await sh('mkdir -p "$(dirname "$2")"; dd if="$3" of="$2.part" bs=1M conv=fsync 2>/dev/null; [ "$(sha256sum < "$2.part" | cut -c1-64)" = "$4" ] || { rm -f "$2.part"; echo "The copy does not match the recording"; exit 1; }; mv "$2.part" "$2"', [key, file, sha256], 600_000)
 }
 export async function del(s: ArchiveStorage, key: string): Promise<void> {
-  if (s.type === 's3') return call(s, 'DELETE', key)
+  if (s.type === 's3') return void await call(s, 'DELETE', key)
   await sh('rm -f "$2"; rmdir "$(dirname "$2")" 2>/dev/null || true', [key], 30_000)
 }
 /** What ffmpeg opens to read a recording. */

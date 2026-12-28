@@ -28,6 +28,7 @@ export const TITLES: Record<ProblemType, T> = {
   deployment: { cs: 'Server {name}: nastavení se nepodařilo použít', en: 'Server {name}: the settings could not be applied' },
   mono: { cs: '{name}: stereo stanice vysílá mono', en: '{name}: a stereo station sounds mono' },
   hum: { cs: '{name}: ve zvuku je brum', en: '{name}: hum in the audio' },
+  capacity: { cs: 'Dochází místo pro posluchače. Podívejte se na návrh nového serveru', en: 'Running out of room for listeners. See the proposal of a new server' },
 }
 export const CAUSES: Record<string, T> = {
   node_unreachable: { cs: 'Server je vypnutý nebo bez spojení. Vysílání na něm může běžet dál, jen o něm nejsou zprávy.', en: 'The server is off or not connected. It may still be broadcasting, but it cannot report.' },

@@ -14,9 +14,12 @@ export type InstanceReport = {
 }
 export type Service = { name: string; kind: 'icecast' | 'engine' | 'recorder' | 'agent'; status: 'running' | 'stopped' | 'failed' | 'starting'; since: string | null; restarts: number; cpuPercent: number | null; memoryBytes: number | null; openFiles: number | null; connections: number | null; id: string | null }
 export type HostStat = { cpuPercent: number; loadAverage: number; memoryUsedBytes: number; memoryTotalBytes: number; diskUsedBytes: number; diskTotalBytes: number; netOutBps: number; netInBps: number; netErrors: number; openFiles: number; connections: number; temperatures?: { name: string; celsius: number }[] }
-export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null }>; outputs: Record<string, { source: string; up: boolean }>; recorders: { point: 'input' | 'output'; running: boolean; lastSegmentAt: string | null }[]
+export type SourceQuality = { score: number | null; reasons: { type: 'drops' | 'low-level' | 'channel-missing' | 'clipping' | 'bitrate' | 'links'; points: number; value: number }[]; /** Another source is used instead, when there is one. */ poor: boolean }
+/** Ways over which one source is received at the same time. */
+export type LinkReport = { switches: number; lastSwitchAt: number | null; links: { up: boolean; aligned: boolean; used: boolean; delayMs: number | null; error: string | null; restarts: number }[] }
+export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null; quality?: SourceQuality; links?: LinkReport }>; content?: 'music' | 'speech'; outputs: Record<string, { source: string; up: boolean }>; recorders: { point: 'input' | 'output'; running: boolean; lastSegmentAt: string | null }[]
   dj?: { now: DjItem | null; next: DjItem[] } }
-export type DjItem = { id: string; trackId: string; playlistId: string | null; artist: string | null; title: string; seconds: number; playAt: number; music: boolean; by: string | null }
+export type DjItem = { id: string; trackId: string; playlistId: string | null; artist: string | null; title: string; seconds: number; playAt: number; music: boolean; by: string | null; voice?: { id: string } }
 export type NodeReport = { host: HostStat; services: Service[]; instances: InstanceReport[]; stations: StationReport[]; monitors: MonitorReport[]; probes: ProbeReport[]; storage: { error: string | null; waiting: number; totalBytes: number | null; freeBytes: number | null } }
 
 export const live = new Map<string, NodeReport & { at: number }>()

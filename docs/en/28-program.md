@@ -34,3 +34,8 @@ Adding a presenter disconnects listeners for a moment, changing the times does n
 
 ## Playout program
 When ORCA RadioAir sends the programmes, the schedule on the web comes from it. The station's own schedule has priority.
+
+## Building the week automatically
+The server can plan the next week from the past ones. In **Schedule → Automatic**, set the day and time when the week should be built and whether it may assign presenters too. **Build now** does it at once.
+
+It fills only free places. A programme that you edit becomes manual and the server does not overwrite it any more.

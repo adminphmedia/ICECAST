@@ -6,6 +6,7 @@ import { encrypt, randomPassword } from '../crypto.ts'
 import { ApiError, conflict, invalid, notFound } from '../errors.ts'
 import { command, instanceReport, nodeOnline, nowPlaying, setNowPlaying, stationReport } from '../live.ts'
 import { MASK } from '../icecast.ts'
+import { CONTROLS } from '../masterme.ts'
 import { routesFor, touchNode, mimeOf } from '../compile.ts'
 import { listenUrl, sourceState, stationLive } from '../views.ts'
 import { mediaPath, mediaView, storeMedia } from '../media.ts'
@@ -15,7 +16,10 @@ import type { IcecastConfig } from '../icecast.ts'
 const text = (n: number) => z.string().max(n).nullable().default(null)
 const url = z.url({ protocol: /^https?$/ }).max(1000)
 /** Studios can also be reached over the protocols of contribution links. */
-const sourceAddress = z.string().max(1000).regex(/^(https?|srt|rtmps?|rtsp|rtp|udp):\/\/[^\s"'\\]+$/, 'Use an address starting with http, https, srt, rtmp, rtsp, rtp or udp')
+const sourceAddress = z.string().max(1000).regex(/^(livewire:\/\/([1-9]\d{0,3}|[12]\d{4}|3[01]\d{3}|32[0-6]\d\d|327[0-5]\d|3276[0-7])|(https?|srt|rtmps?|rtsp|rtp|udp):\/\/[^\s"'\\]+)$/, 'Use an address starting with http, https, srt, rtmp, rtsp, rtp or udp, or livewire:// and the number of a channel')
+/** Description of a stream in a studio network, as AES67 devices give it. */
+const Sdp = z.string().max(4000).regex(/^v=0\r?\n[\s\S]*^m=audio /m, 'Paste the whole SDP text, it starts with v=0')
+const Link = z.object({ url: sourceAddress.nullable().default(null), sdp: Sdp.nullable().default(null) }).refine(l => !!l.url !== !!l.sdp, { path: ['url'], message: 'Enter an address or an SDP text' })
 const Clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use the form 14:30')
 const MountName = z.string().regex(/^\/[^\s?#<>"\\]{1,200}$/).refine(m => !/^\/(admin|api|player|share|files|auth)(\/|$)|\.\./.test(m), 'Reserved path')
 const StationBody = z.object({
@@ -33,8 +37,13 @@ const SourceBody = z.object({
   demux: z.boolean().default(false), matchLufs: z.number().min(-30).max(-8).nullable().default(null),
   autodj: z.object({ crossfadeSeconds: z.number().min(0).max(15).default(3), artistMinutes: z.number().int().min(0).max(1440).default(30), titleMinutes: z.number().int().min(0).max(10080).default(120) }).nullable().default(null),
   dj: z.object({ displayName: z.string().trim().min(1).max(100), windows: z.array(z.object({ days: z.array(z.number().int().min(1).max(7)).min(1).max(7), from: Clock, to: Clock })).max(50).default([]), onlySchedule: z.boolean().default(false), record: z.boolean().default(false) }).nullable().default(null),
+  /** A source that sounds bad gives way to another one. */
+  quality: z.object({ enabled: z.boolean(), minScore: z.number().int().min(1).max(100).default(60), holdSeconds: z.number().int().min(5).max(300).default(10), returnSeconds: z.number().int().min(5).max(3600).default(60), allowMusic: z.boolean().default(false) }).nullable().default(null),
+  sdp: Sdp.nullable().default(null), links: z.array(Link).max(3).default([]), linkLatencyMs: z.number().int().min(500).max(8000).default(2000),
 }).superRefine((s, c) => {
-  if (s.kind === 'pull' && !s.url) c.addIssue({ code: 'custom', path: ['url'], message: 'Enter the stream address' })
+  if (s.kind === 'pull' && s.url && s.sdp) c.addIssue({ code: 'custom', path: ['sdp'], message: 'Enter an address or an SDP text, not both' })
+  if (s.kind !== 'pull' && (s.links.length || s.sdp)) c.addIssue({ code: 'custom', path: ['links'], message: 'More links are possible only for a source that the server connects to' })
+  if (s.kind === 'pull' && !s.url && !s.sdp) c.addIssue({ code: 'custom', path: ['url'], message: 'Enter the stream address' })
   if (s.kind === 'station' && !s.stationSourceId) c.addIssue({ code: 'custom', path: ['stationSourceId'], message: 'Choose a station' })
 })
 const OutputBody = z.object({
@@ -49,7 +58,10 @@ const OutputBody = z.object({
   if (o.type === 'icecast' && !o.mountName) c.addIssue({ code: 'custom', path: ['mountName'], message: 'Enter the mount name' })
 })
 const Db = z.number().min(-60).max(30)
-export const Processing = z.object({
+const MasterMe = z.object({ enabled: z.boolean(), preset: z.enum(['streaming', 'podcast', 'ebu-r128', 'speech', 'music']).default('streaming'), targetLufs: z.number().int().min(-50).max(-2).nullable().default(null), values: z.record(z.string(), z.union([z.number(), z.boolean()])).default({}) }).superRefine((m, c) => {
+  for (const [k, v] of Object.entries(m.values)) { const x = CONTROLS[k]; if (!x) c.addIssue({ code: 'custom', path: ['values', k], message: 'Unknown control' }); else if (Number(v) < x[1] || Number(v) > x[2]) c.addIssue({ code: 'custom', path: ['values', k], message: `Use ${x[1]} to ${x[2]}` }) }
+})
+const BaseProcessing = z.object({
   enabled: z.boolean().default(false), inputGainDb: Db.default(0), outputGainDb: Db.default(0), normalize: z.object({ enabled: z.boolean(), targetLufs: z.number().min(-40).max(-5) }).default({ enabled: false, targetLufs: -16 }),
   limiter: z.object({ enabled: z.boolean(), thresholdDb: z.number().min(-20).max(0) }).default({ enabled: true, thresholdDb: -1 }),
   compressor: z.object({ enabled: z.boolean(), thresholdDb: z.number().min(-60).max(0), ratio: z.number().min(1).max(20), attackMs: z.number().min(0.1).max(500), releaseMs: z.number().min(1).max(5000) }).default({ enabled: false, thresholdDb: -18, ratio: 2, attackMs: 20, releaseMs: 300 }),
@@ -58,7 +70,14 @@ export const Processing = z.object({
   removeDc: z.boolean().default(false), balanceDb: z.number().min(-12).max(12).default(0),
   agc: z.object({ enabled: z.boolean(), targetLufs: z.number().min(-40).max(-5), maxGainDb: z.number().min(1).max(20), speed: z.enum(['slow', 'medium', 'fast']) }).default({ enabled: false, targetLufs: -18, maxGainDb: 10, speed: 'medium' }),
   multiband: z.object({ enabled: z.boolean(), bands: z.array(z.object({ frequency: z.number().min(30).max(22000), thresholdDb: z.number().min(-60).max(0), ratio: z.number().min(1).max(20), attackMs: z.number().min(0.1).max(500), releaseMs: z.number().min(1).max(5000), gainDb: z.number().min(-15).max(15) })).max(6) }).default({ enabled: false, bands: [] }),
-  stereoTool: z.object({ enabled: z.boolean(), preset: z.string().regex(/^[\w.-]{1,100}$/) }).nullable().default(null), preset: z.string().max(60).nullable().default(null),
+  stereoTool: z.object({ enabled: z.boolean(), preset: z.string().regex(/^[\w.-]{1,100}$/) }).nullable().default(null), preset: z.string().max(60).nullable().default(null), masterMe: MasterMe.nullable().default(null),
+})
+const P = BaseProcessing.shape, own = <T extends z.ZodType>(t: z.ZodDefault<T>) => (t.unwrap() as T).optional()
+export const Processing = BaseProcessing.extend({
+  /** Speech gets its own values in place of the ones above; what is left out stays the same. */
+  byContent: z.object({ enabled: z.boolean(), holdSeconds: z.number().int().min(2).max(60).default(4), speech: z.object({
+    inputGainDb: own(P.inputGainDb), outputGainDb: own(P.outputGainDb), normalize: own(P.normalize), compressor: own(P.compressor), highpassHz: own(P.highpassHz), lowpassHz: own(P.lowpassHz), equalizer: own(P.equalizer), stereoWidth: own(P.stereoWidth), agc: own(P.agc), multiband: own(P.multiband), masterMe: own(P.masterMe),
+  }).default({}) }).nullable().default(null),
 })
 const ProfileBody = z.object({ name: z.string().trim().min(1).max(100), codec: z.enum(['mp3', 'aac', 'he-aac', 'he-aac-v2', 'opus', 'vorbis', 'flac']), bitrateKbps: z.number().int().min(16).max(512).nullable(), vbr: z.boolean().default(false), sampleRate: z.number().int(), channels: z.union([z.literal(1), z.literal(2)]).default(2) }).superRefine((p, c) => {
   const bad = (path: string, message: string) => c.addIssue({ code: 'custom', path: [path], message })
@@ -236,6 +255,8 @@ export default async function (app: App) {
     } else { b.mountName = null; b.username = null }
     if (b.kind === 'autodj') { b.autodj ??= { crossfadeSeconds: 3, artistMinutes: 30, titleMinutes: 120 }; if (await one("select 1 from sources where station_id=$1 and data->>'kind'='autodj' and id is distinct from $2", [st.id, own ?? null])) throw conflict('kind', 'The station already has an AutoDJ') } else b.autodj = null
     if (b.kind !== 'push') b.dj = null
+    if (b.kind !== 'pull') { b.links = []; b.sdp = null }
+    if (['playlist', 'autodj'].includes(b.kind)) b.quality = null
     if (b.kind === 'station' && (b.stationSourceId === st.id || !await one('select 1 from stations where id=$1', [b.stationSourceId]))) throw invalid('stationSourceId', 'invalid', 'Choose another station')
     if (b.playlist?.fileIds.length) {
       const n = (await one("select count(*) n from media_files where station_id=$1 and kind='music' and id=any($2)", [st.id, b.playlist.fileIds]))!.n
@@ -243,7 +264,7 @@ export default async function (app: App) {
     }
   }
   const redactUrl = (u: string | null) => u && u.replace(/\/\/[^@/]*@/, '//********@')
-  const seenSource = (st: Row, s: Row, staff: boolean) => { const v = sourceView(st, s); if (!staff) { v.url = redactUrl(v.url); v.status.ip = maskIp(v.status.ip) } return v }
+  const seenSource = (st: Row, s: Row, staff: boolean) => { const v = sourceView(st, s); if (!staff) { v.url = redactUrl(v.url); if (v.links) v.links = v.links.map((l: Row) => ({ ...l, url: redactUrl(l.url) })); v.status.ip = maskIp(v.status.ip) } return v }
   app.get('/stations/:id/sources', { config: { perm: 'routing:read' }, schema: { params: Id } }, async req => { const st = await stationOf(req, req.params.id); return (await q('select * from sources where station_id=$1 order by priority,id', [st.id])).map(s => seenSource(st, s, isStaff(req.actor))) })
   app.post('/stations/:id/sources', { ...W, schema: { params: Id, body: SourceBody } }, async (req, rep) => {
     const st = await stationOf(req, req.params.id), b = { ...req.body }

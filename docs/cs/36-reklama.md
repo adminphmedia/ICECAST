@@ -21,4 +21,24 @@ U každého přehrání je čas, stanice, spot, počet posluchačů a u spotů p
 ## Reklamní sítě
 Místo vlastního spotu zadej adresu VAST od sítě a vyzkoušej ji tlačítkem. Když síť reklamu nemá, posluchač slyší rovnou stream.
 
-Vkládání reklamy doprostřed živého streamu pro každého posluchače zvlášť server neumí.
+## Reklama pro každého posluchače zvlášť
+Během reklamního bloku může každý posluchač slyšet jiný spot. Funguje to jen u streamu **HLS**. Kdo poslouchá Icecast, slyší dál to, co hraje studio, a spot před poslechem.
+
+1. Přidej stanici výstup HLS s délkou úseku 2 sekundy. S delšími úseky je začátek bloku méně přesný.
+2. V **Reklama → Vkládání do vysílání** potvrď, že smíte reklamu ve vysílání nahrazovat, a zapni ho.
+3. Založ kampaň typu **Vkládaná do vysílání**.
+4. Vyber, co blok spustí: tlačítko **Spustit reklamní blok**, odbavovací program, kampaň AutoDJ, název skladby (třeba „Reklama“) nebo značka SCTE-35 z příchozího streamu.
+
+Když pro posluchače žádný spot není, slyší původní vysílání. Blok bez udané délky skončí nejpozději po nastavené době. Kdyby vkládání selhalo, přehrávač přejde na přímý stream.
+
+**Značky pro partnery:** se zapnutou volbou **Vysílat značky** najde partner na adrese `/ssai/stanice/marked.m3u8` stream se značkami SCTE-35 a vloží si vlastní reklamu.
+
+## Měsíční vyúčtování partnerům
+V **Reklama → Vyúčtování** vidíš, kolik kterému partnerovi za měsíc náleží.
+
+1. V nastavení vyplň partnery: jméno stejné jako u kampaně, e-mail a účet.
+2. Po konci měsíce klikni na **Uzavřít měsíc**, nebo nech server uzavírat sám v nastavený den.
+3. Výpis stáhni jako PDF, XLSX nebo CSV, nebo ho pošli e-mailem.
+4. Po zaplacení klikni na **Označit jako vyplacené**.
+
+Uzavřené částky se už nemění. Nevyplacené vyúčtování jde znovu otevřít. Výpis je podklad, ne daňový doklad.

@@ -44,3 +44,13 @@ Místo na serveru stačí na dobu, po kterou může být NAS nedostupný. Když 
 
 ## S3
 Místo NASu můžeš použít úložiště kompatibilní s S3. Volba **Neměnnost** zamkne každý soubor na zadaný počet dní, takže ho nesmaže ani správce. Bucket k tomu musí mít zapnutý Object Lock.
+
+## Zapečetěný archiv
+Pečeť dokazuje, že se nahrávka od uložení nezměnila. Každou noc server zapíše otisky všech souborů dne do seznamu. Každý seznam obsahuje otisk předchozího, takže nejde potichu vyměnit ani jeden den.
+
+1. V **Archiv → Pečeť** zapni **Zapečetit archiv** a nastav, jak dlouho se má nahrávka zachovat. Nesmí to být déle než uchovávání archivu.
+2. Doplň **službu časových razítek** (RFC 3161). Bez ní pečeť dokazuje jen pořadí, ne čas potvrzený někým jiným.
+3. Pro ochranu před smazáním použij S3 se zapnutým Object Lock.
+4. Kdykoli klikni na **Ověřit**. Server znovu spočítá otisky a ukáže, který soubor chybí nebo se změnil.
+
+Dokud je pečeť zapnutá, nejde vypnout nahrávání ani zkrátit uchovávání. Stránka radí, co ještě chybí. Zda ti to stačí jako důkaz pro úřad nebo soud, posoudí právník.

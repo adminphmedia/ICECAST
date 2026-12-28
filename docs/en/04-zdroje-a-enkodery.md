@@ -45,3 +45,24 @@ The connection to port 8000 is not encrypted, so the source password travels in 
 
 ## Testing a source
 For sources pulled from an address, click **Test**. The server measures the format, bitrate, loudness and response time and points out problems. It refuses addresses in the internal network, so that the test cannot be misused to explore it.
+
+## Switching when the quality is poor
+A source does not have to fail to be bad. Turn on **Switch when the quality is poor** in the source settings. The server gives a mark from 0 to 100 and shows what took points away: dropouts, weak sound, a missing channel, clipping, a low bit rate or a link that is down.
+
+- **Lowest mark** is the limit below which another source takes over. Start with 60.
+- **How long it must be poor** prevents needless switching, usually 10 seconds.
+- **How long it must be good** decides the return, usually 60 seconds.
+
+A poor source keeps playing when there is nothing better. Dropouts are counted over the last ten minutes, so a source with several of them returns only after a longer time.
+
+## Several links at once
+You can receive the same programme over up to four paths at the same time, for example over the internet and a mobile network. Add them to a **Pull** source under **More links**. The server lines them up in time, and when one fails, it plays from another without a gap. This works only for the same sound. A **link alignment** of 2 seconds is enough, use more when the links differ more.
+
+## Studio network: AES67 and Livewire
+The server must be in the same network as the studio, and the network must let multicast through.
+
+1. In a **Pull** source, click **Search the studio network**. The search takes 12 seconds.
+2. Choose a stream from the list. If it is not there, paste its SDP description from the device.
+3. For Livewire, the address `livewire://` and the channel number are enough, for example `livewire://260`.
+
+We tried this with streams made by a program, not with a real studio device.

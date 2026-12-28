@@ -7,7 +7,7 @@
 }
 
 (orca) {
-	@api path /api/* /player /player/* /share/* /listen/* /status /status/* /mcp /podcasts/* /radiodns/* /codec-test/*
+	@api path /api/* /player /player/* /share/* /listen/* /status /status/* /mcp /podcasts/* /radiodns/* /codec-test/* /ssai/*
 	handle @api {
 		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1
@@ -52,6 +52,9 @@
 {$SITE} {
 	import orca
 }
+
+# Further sites on this server, for example the test environment.
+import /etc/orca/sites/*.caddy
 
 # Own domains of stations. The certificate is requested on the first visit, only for domains added in the administration.
 https:// {

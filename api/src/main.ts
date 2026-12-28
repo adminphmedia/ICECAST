@@ -6,13 +6,17 @@ import { startJobs } from './jobs.ts'
 import { startSftp } from './sftp.ts'
 import { loadGeo } from './geo.ts'
 import { loadNowPlaying } from './live.ts'
+import { guardOutgoing } from './environment.ts'
+import { loadEnvironment } from './routes/environment.ts'
 import { loadPlayout } from './playout.ts'
 
+guardOutgoing()
 await migrate()
 await seed()
 await loadGeo()
 await loadNowPlaying()
 await loadPlayout()
+await loadEnvironment()
 const app = await buildApp()
 const stop = startJobs(app.log), stopSftp = env.sftpPort ? startSftp(env.sftpPort, app.log) : () => {}
 await app.listen({ port: env.port, host: env.host })

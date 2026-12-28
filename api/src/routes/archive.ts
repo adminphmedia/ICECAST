@@ -74,10 +74,13 @@ export default async function (app: App) {
     const st = await ask(req), b = req.body
     if (b.profileId && !await one('select 1 from encoder_profiles where id=$1', [b.profileId])) throw invalid('profileId', 'not_found', 'Unknown profile')
     if (b.storage !== 'local' && !await archiveStorage()) throw invalid('storage', 'not_configured', 'Set up the NAS or S3 storage first')
+    // Sealed recordings stay as long as was promised, so the retention cannot be made shorter than that.
+    const sealed = st.recording?.seal as { enabled: boolean; keepDays: number } | undefined
+    if (sealed?.enabled && (!b.enabled || b.retentionDays < sealed.keepDays)) throw invalid(b.enabled ? 'retentionDays' : 'enabled', 'sealed', `The sealed archive keeps recordings for ${sealed.keepDays} days. Turn it off first`)
     // Said before saving: a shorter retention deletes recordings.
-    const less = (await one(`select count(*) n, coalesce(sum(size_bytes),0)::bigint b from archive_segments a where station_id=$1 and ended_at<now()-make_interval(days=>$2) and not ${PROTECTED}`, [st.id, b.retentionDays]))!
+    const less = (await one(`select count(*) n, coalesce(sum(size_bytes),0)::bigint b from archive_segments a where station_id=$1 and ended_at<now()-make_interval(days=>$2) and (keep_until is null or keep_until<now()) and not ${PROTECTED}`, [st.id, b.retentionDays]))!
     if (req.query.dryRun === '1') return { wouldDelete: { files: less.n, bytes: less.b } }
-    const s = (await one('update stations set recording=$2 where id=$1 returning *', [st.id, JSON.stringify(b)]))!
+    const s = (await one('update stations set recording=$2 where id=$1 returning *', [st.id, JSON.stringify({ ...b, ...(sealed ? { seal: sealed } : {}) })]))!
     await touchNode(st.node_id)
     await log(req, 'settings', st, b)
     return recording(s)
@@ -109,7 +112,7 @@ export default async function (app: App) {
   app.post('/archive/storage/test', { ...SYS, schema: { body: StorageBody } }, async req => {
     const s = await readStorage(req.body)
     if (!s) throw invalid('type', 'required', 'Choose a storage')
-    return { results: await Promise.all((await q('select id, name from nodes order by created_at')).map(async n => { try { const r = await run(n.id, 'archive.test-storage', { storage: s }, 60_000) as { totalBytes: number; freeBytes: number } | null; return { nodeId: n.id, name: n.name, ok: true, error: null, freeBytes: r?.freeBytes ?? null } } catch (e) { return { nodeId: n.id, name: n.name, ok: false, error: (e as Error).message, freeBytes: null } } })) }
+    return { results: await Promise.all((await q('select id, name from nodes order by created_at')).map(async n => { try { const r = await run(n.id, 'archive.test-storage', { storage: s }, 60_000) as { totalBytes?: number; freeBytes?: number; lock?: boolean } | null; return { nodeId: n.id, name: n.name, ok: true, error: null, freeBytes: r?.freeBytes ?? null, lock: r?.lock ?? null } } catch (e) { return { nodeId: n.id, name: n.name, ok: false, error: (e as Error).message, freeBytes: null, lock: null } } })) }
   })
 
   // ---- timeline -------------------------------------------------------------------------------------
@@ -232,7 +235,7 @@ export async function upkeep(): Promise<void> {
   await q('update archive_segments a set orphaned_at=now() where orphaned_at is null and not exists (select 1 from stations s where s.id=a.station_id)')
   await q('update archive_segments a set orphaned_at=null where orphaned_at is not null and exists (select 1 from stations s where s.id=a.station_id)')
   for (const n of await q('select id from nodes')) for (let round = 0; round < 50 && nodeOnline(n.id); round++) {
-    const old = await q(`select a.* from archive_segments a left join stations s on s.id=a.station_id where a.node_id=$1 and (a.orphaned_at<now()-interval '7 days' or (s.id is not null and s.recording ? 'retentionDays' and a.ended_at<now()-make_interval(days=>(s.recording->>'retentionDays')::int) and not ${PROTECTED})) order by a.ended_at limit 200`, [n.id])
+    const old = await q(`select a.* from archive_segments a left join stations s on s.id=a.station_id where a.node_id=$1 and (a.keep_until is null or a.keep_until<now()) and (a.orphaned_at<now()-interval '7 days' or (s.id is not null and s.recording ? 'retentionDays' and a.ended_at<now()-make_interval(days=>(s.recording->>'retentionDays')::int) and not ${PROTECTED})) order by a.ended_at limit 200`, [n.id])
     if (!old.length) break
     const gone = await run(n.id, 'archive.delete', { files: old.map(s => ({ path: s.path, local: s.local, remote: s.remote })) }, 600_000) as string[]
     await q('delete from archive_segments where node_id=$1 and path=any($2)', [n.id, gone])

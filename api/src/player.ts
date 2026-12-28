@@ -1,6 +1,6 @@
 export const codecLabel = (codec: string, kbps: number | null) => `${{ mp3: 'MP3', aac: 'AAC', 'he-aac': 'HE-AAC', 'he-aac-v2': 'HE-AAC v2', opus: 'Opus', vorbis: 'Ogg Vorbis', flac: 'FLAC' }[codec] ?? codec}${kbps ? ` ${kbps} kb/s` : ''}`
 
-type Data = { slug: string; name: string; description: string | null; logoUrl: string | null; color: string | null; nowPlaying: { artist: string | null; title: string; artworkUrl: string | null } | null; streams: { url: string; type: string; codec: string | null; label: string }[]; css: string; installable: boolean; chromecast: boolean; embed: boolean; more: boolean; ads: boolean; lang: 'cs' | 'en' }
+type Data = { slug: string; name: string; description: string | null; logoUrl: string | null; color: string | null; nowPlaying: { artist: string | null; title: string; artworkUrl: string | null } | null; streams: { url: string; fallbackUrl?: string; type: string; codec: string | null; label: string }[]; css: string; installable: boolean; chromecast: boolean; embed: boolean; more: boolean; ads: boolean; lang: 'cs' | 'en' }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const T = { cs: { ad: 'Reklama', play: 'Přehrát', stop: 'Zastavit', volume: 'Hlasitost', quality: 'Kvalita', connecting: 'Připojuji…', error: 'Vysílání teď není dostupné. Zkouším to znovu.', open: 'Otevřít v přehrávači', more: 'Program a další', live: 'Živě', back: 'Zpět o 30 s', begin: 'Od začátku pořadu', air: 'AirPlay', cast: 'Přehrát na televizi nebo reproduktoru' }, en: { ad: 'Advertisement', play: 'Play', stop: 'Stop', volume: 'Volume', quality: 'Quality', connecting: 'Connecting…', error: 'The broadcast is not available right now. Trying again.', open: 'Open in a player', more: 'Programme and more', live: 'Live', back: 'Back 30 s', begin: 'From the start of the programme', air: 'AirPlay', cast: 'Play on a TV or speaker' } }
 
@@ -37,7 +37,7 @@ const D=${data},$=i=>document.getElementById(i),audio=new Audio(),btn=$('play'),
 const icon=on=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+(on?'M6 6h12v12H6z':'M7 4l14 8-14 8z')+'"/></svg>';
 let want=false,wait=1000,timer,msg='';
 const types={mp3:'audio/mpeg',aac:'audio/aac','he-aac':'audio/aac','he-aac-v2':'audio/aac',opus:'audio/ogg; codecs=opus',vorbis:'audio/ogg; codecs=vorbis',flac:'audio/ogg; codecs=flac'};
-const isHls=s=>s&&s.type==='hls',native=audio.canPlayType('application/vnd.apple.mpegurl');let hls=null,at=Date.now();
+const isHls=s=>s&&s.type==='hls',native=audio.canPlayType('application/vnd.apple.mpegurl');let hls=null,lost=false,at=Date.now();
 let cur=Math.max(0,D.streams.findIndex(s=>!isHls(s)&&(!s.codec||audio.canPlayType(types[s.codec]||''))));if(q)q.value=cur;
 function show(){now.textContent=msg||(D.now?(D.now.artist?D.now.artist+' – ':'')+D.now.title:'');btn.innerHTML=icon(want);btn.setAttribute('aria-label',want?D.t.stop:D.t.play);
  const a=$('art'),u=D.now&&D.now.artworkUrl||D.logo;a.hidden=!u;$('box').className=u?'':'nologo';if(u&&a.getAttribute('src')!==u)a.src=u
@@ -53,8 +53,8 @@ function start(){if(!D.streams.length)return;want=true;msg=D.t.connecting;show()
   ad=a;msg=D.t.ad;show();const v=audio.volume,done=()=>{if(ad!==a)return;ad=null;audio.volume=Number($('vol').value);if(want)start()},say=x=>fetch('/api/v1/public/ads/'+a.token+'/'+x,{method:'POST',keepalive:true}).catch(()=>{});
   audio.volume=Math.min(1,v*Math.pow(10,a.gainDb/20));audio.src=a.url;a.begin=()=>{a.begin=null;say('start')};a.end=()=>{say('complete');done()};a.fail=done;audio.play().catch(e=>{if(e.name==='NotAllowedError'){ad=null;stop()}else done()})});return}
  if(Date.now()-at>36e5){at=Date.now();fetch('/api/v1/public/stations/'+D.slug).then(r=>r.json()).then(x=>{D.streams=x.streams;start()}).catch(retry);return}
- xpNew();const s=D.streams[cur],u=s.url,go=()=>audio.play().catch(e=>{if(e.name==='NotAllowedError')stop()});$('shift').hidden=!isHls(s);
- if(isHls(s)&&!native){const run=()=>{if(!want)return;hls=new Hls({liveSyncDurationCount:3});hls.on(Hls.Events.ERROR,(e,x)=>{if(x.fatal)retry()});hls.loadSource(u);hls.attachMedia(audio);hls.on(Hls.Events.MANIFEST_PARSED,go)};if(window.Hls)run();else{const e=document.createElement('script');e.src='/player/hls.js';e.onload=run;e.onerror=retry;document.head.append(e)}return}
+ xpNew();const s=D.streams[cur],u=lost&&s.fallbackUrl||s.url,go=()=>audio.play().catch(e=>{if(e.name==='NotAllowedError')stop()});$('shift').hidden=!isHls(s);
+ if(isHls(s)&&!native){const run=()=>{if(!want)return;hls=new Hls({liveSyncDurationCount:3});hls.on(Hls.Events.ERROR,(e,x)=>{if(x.fatal){if(s.fallbackUrl)lost=!lost;retry()}});hls.loadSource(u);hls.attachMedia(audio);hls.on(Hls.Events.MANIFEST_PARSED,go)};if(window.Hls)run();else{const e=document.createElement('script');e.src='/player/hls.js';e.onload=run;e.onerror=retry;document.head.append(e)}return}
  audio.src=isHls(s)?u:u+(u.includes('?')?'&':'?')+'t='+Date.now();go()}
 function drop(){if(hls){hls.destroy();hls=null}}
 const span=()=>audio.seekable.length?[audio.seekable.start(0),audio.seekable.end(audio.seekable.length-1)]:null;
@@ -66,7 +66,7 @@ if(window.WebKitPlaybackTargetAvailabilityEvent){audio.addEventListener('webkitp
 $('seek').onchange=e=>{const r=span();if(r)audio.currentTime=r[0]+Number(e.target.value);e.target.blur()};$('back').onclick=()=>{const r=span();if(r)audio.currentTime=Math.max(r[0],audio.currentTime-30)};$('live').onclick=()=>{const r=span();if(r)audio.currentTime=hls&&hls.liveSyncPosition||r[1]-6};
 function stop(){xpEnd(false);want=false;if(ad){ad=null;audio.volume=Number($('vol').value)}drop();clearTimeout(timer);msg='';audio.removeAttribute('src');audio.load();show()}
 function retry(){if(!want)return;if(xp){if(xp.startMs===null)xpEnd(true);else if(!xp.since){xp.since=performance.now();xp.stalls++}}msg=D.t.error;show();clearTimeout(timer);timer=setTimeout(start,wait);wait=Math.min(wait*2,30000)}
-audio.onplaying=()=>{if(ad){ad.begin&&ad.begin();return}if(xp){const n=performance.now();if(xp.startMs===null)xp.startMs=n-xp.at;else if(xp.since){xp.stalledMs+=n-xp.since;xp.since=0}}msg='';wait=1000;show()};audio.onerror=()=>ad?ad.fail():!hls&&audio.getAttribute('src')&&retry();audio.onended=()=>ad?ad.end():retry();
+audio.onplaying=()=>{if(ad){ad.begin&&ad.begin();return}if(xp){const n=performance.now();if(xp.startMs===null)xp.startMs=n-xp.at;else if(xp.since){xp.stalledMs+=n-xp.since;xp.since=0}}msg='';wait=1000;show()};audio.onerror=()=>ad?ad.fail():!hls&&audio.getAttribute('src')&&((D.streams[cur]||{}).fallbackUrl&&(lost=!lost),retry());audio.onended=()=>ad?ad.end():retry();
 btn.onclick=()=>want?stop():start();$('vol').value=audio.volume=Number(localStorage.getItem('vol')||.9);$('vol').oninput=e=>{audio.volume=e.target.value;localStorage.setItem('vol',e.target.value)};
 if(q)q.onchange=()=>{cur=Number(q.value);if(want)start()};
 if('mediaSession'in navigator){navigator.mediaSession.setActionHandler('play',start);navigator.mediaSession.setActionHandler('pause',stop);navigator.mediaSession.setActionHandler('stop',stop)}

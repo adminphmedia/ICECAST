@@ -1153,5 +1153,126 @@
    "Vyber vstup a formát."
   ],
   "docSlug": "studio"
+ },
+ "source-quality": {
+  "title": "Přepnutí při špatné kvalitě",
+  "what": "Kdy je zdroj tak špatný, že má hrát jiný.",
+  "how": "Server dává zdroji známku 0 až 100 a ukáže, za co body ubral.",
+  "steps": [
+   "Zapni přepínání.",
+   "Nech nejnižší známku 60.",
+   "Sleduj důvody u zdroje a hranici uprav."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "studio-network": {
+  "title": "Studiová síť",
+  "what": "Příjem AES67 a Livewire přímo ze studia.",
+  "how": "Server najde streamy, které síť ohlašuje. Musí být ve stejné síti a síť musí propouštět multicast.",
+  "steps": [
+   "Klikni na Vyhledat ve studiové síti.",
+   "Vyber stream, nebo vlož jeho SDP.",
+   "Zkontroluj, že je zdroj připojený."
+  ],
+  "docSlug": "zdroje-a-enkodery"
+ },
+ "content-processing": {
+  "title": "Řeč a hudba zvlášť",
+  "what": "Jiná úprava zvuku pro mluvené slovo.",
+  "how": "Server pozná, co hraje, a po chvíli přejde na druhou úpravu.",
+  "steps": [
+   "Nastav úpravu pro hudbu.",
+   "Zapni jinou úpravu pro řeč a změň jen rozdíly.",
+   "Porovnej zvuk před a po."
+  ],
+  "docSlug": "zpracovani-zvuku"
+ },
+ "voice-tracks": {
+  "title": "Hlasové vstupy",
+  "what": "Předem namluvené vstupy mezi skladbami.",
+  "how": "Server vstup položí přes konec jedné a začátek druhé skladby a hudbu ztlumí.",
+  "steps": [
+   "Nahraj vstup.",
+   "Vyber skladby kolem něj nebo čas.",
+   "Poslechni si přechod a ulož."
+  ],
+  "docSlug": "autodj"
+ },
+ "auto-schedule": {
+  "title": "Automatický týden",
+  "what": "Návrh dalšího týdne podle minulých.",
+  "how": "Doplní jen volná místa. Upravený pořad se stane ručním.",
+  "steps": [
+   "Vyber den a čas sestavení.",
+   "Klikni na Sestavit teď a výsledek zkontroluj.",
+   "Nech automatiku zapnutou."
+  ],
+  "docSlug": "program"
+ },
+ "ad-insertion": {
+  "title": "Vkládání reklamy",
+  "what": "Každý posluchač slyší v bloku jiný spot.",
+  "how": "Funguje jen u streamu HLS. Bez vhodného spotu zní původní vysílání.",
+  "steps": [
+   "Přidej výstup HLS.",
+   "Potvrď oprávnění a zapni vkládání.",
+   "Založ kampaň a spusť zkušební blok."
+  ],
+  "docSlug": "reklama"
+ },
+ "settlements": {
+  "title": "Vyúčtování partnerům",
+  "what": "Kolik za reklamu náleží partnerům.",
+  "how": "Otevřený měsíc se počítá průběžně, uzavřený se už nemění.",
+  "steps": [
+   "Vyplň partnery v nastavení.",
+   "Po konci měsíce ho uzavři.",
+   "Pošli výpis a označ platbu."
+  ],
+  "docSlug": "reklama"
+ },
+ "sealed-archive": {
+  "title": "Zapečetěný archiv",
+  "what": "Důkaz, že se nahrávky nezměnily.",
+  "how": "Každou noc vznikne seznam otisků, který navazuje na předchozí.",
+  "steps": [
+   "Zapni pečeť a dobu zachování.",
+   "Doplň službu časových razítek.",
+   "Občas klikni na Ověřit."
+  ],
+  "docSlug": "archiv"
+ },
+ "autoscaling": {
+  "title": "Automatické přidávání serverů",
+  "what": "Další server, když přibude posluchačů.",
+  "how": "ORCA ho navrhne nebo objedná v mezích ceny, které nastavíš. Po špičce ho smaže.",
+  "steps": [
+   "Vlož token poskytovatele.",
+   "Nastav nejvyšší cenu a počet.",
+   "Klikni na Vyzkoušet a nech způsob Navrhnout."
+  ],
+  "docSlug": "dalsi-servery"
+ },
+ "telephony": {
+  "title": "Poslech po telefonu",
+  "what": "Posluchač zavolá na číslo a slyší stanici.",
+  "how": "Potřebuje SIP trunk od operátora. Server hovory jen přijímá.",
+  "steps": [
+   "Spusť na serveru ./phone.sh on.",
+   "Vyplň údaje od operátora.",
+   "Přiřaď číslům stanice a zavolej si."
+  ],
+  "docSlug": "telefon"
+ },
+ "environments": {
+  "title": "Zkušební prostředí",
+  "what": "Druhá instalace pro zkoušení změn.",
+  "how": "Nic z ní neodejde ven. Hotové nastavení přeneseš do ostrého po náhledu.",
+  "steps": [
+   "Spusť na serveru ./install-test.sh.",
+   "Vlož adresu ostrého a API klíč.",
+   "Načti stanici, uprav ji a přenes zpět."
+  ],
+  "docSlug": "zkusebni-prostredi"
  }
 }

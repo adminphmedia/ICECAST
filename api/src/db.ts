@@ -220,6 +220,25 @@ create table studio_revisions (agent_id uuid not null references studio_agents o
 create table studio_commands (id uuid primary key default gen_random_uuid(), agent_id uuid not null references studio_agents on delete cascade, kind text not null, args jsonb not null default '{}', status text not null default 'queued', result jsonb, created_by text not null, created_at timestamptz not null default now(), finished_at timestamptz);
 create table voices (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, text text not null, status text not null default 'working', error text, file_id uuid references media_files on delete set null, created_by text not null, decided_by text, created_at timestamptz not null default now(), decided_at timestamptz);
 `,
+  // Comparison of processing, voice tracks, advertising for each listener, settlements, sealed archive, automatic servers, telephone.
+  `
+create table sound_checks (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, status text not null default 'working', error text, data jsonb not null default '{}', created_by text not null, created_at timestamptz not null default now());
+create index on sound_checks (station_id, created_at desc);
+alter table stations add column insertion jsonb not null default '{}';
+create table ad_breaks (id uuid primary key default gen_random_uuid(), number integer generated always as identity, station_id uuid not null references stations on delete cascade, from_at timestamptz not null, to_at timestamptz not null, open boolean not null default false, source text not null, note text not null default '', created_by text, inserted integer not null default 0);
+create index on ad_breaks (station_id, from_at desc);
+create table ad_cuts (node_id uuid not null references nodes on delete cascade, key text not null, seconds double precision not null, counts jsonb not null, error text, created_at timestamptz not null default now(), used_at timestamptz, primary key (node_id, key));
+create table uploads (id uuid primary key default gen_random_uuid(), station_id uuid references stations on delete cascade, kind text not null, created_at timestamptz not null default now());
+create table voice_tracks (id uuid primary key default gen_random_uuid(), station_id uuid not null references stations on delete cascade, name text not null, file_id uuid not null references media_files on delete cascade, before_file_id uuid references media_files on delete set null, after_file_id uuid references media_files on delete set null, play_at timestamptz, status text not null default 'ready', data jsonb not null, created_by text not null, created_at timestamptz not null default now(), played_at timestamptz);
+create index on voice_tracks (station_id, status, play_at);
+create table archive_seals (id uuid primary key default gen_random_uuid(), station_id uuid not null, node_id uuid, number int not null, day date not null, files int not null, bytes bigint not null, sha256 text not null, previous text, manifest text not null, created_at timestamptz not null default now(), keep_until timestamptz not null, token bytea, stamped_at timestamptz, stamp_error text, copied boolean not null default false, unique (station_id, number));
+alter table archive_segments add column seal_id uuid references archive_seals on delete set null, add column keep_until timestamptz;
+create index on archive_segments (station_id, ended_at) where seal_id is null;
+create table scale_servers (id uuid primary key default gen_random_uuid(), node_id uuid references nodes on delete set null, provider text not null, external_id text, name text not null, status text not null, monthly_cost numeric(12,2) not null, ip text, reason jsonb not null default '{}', error text, created_at timestamptz not null default now(), created_by text, approved_by text, started_at timestamptz, ready_at timestamptz, drain_until timestamptz, removed_at timestamptz);
+create table phone_calls (id text primary key, number text, station_id uuid references stations on delete set null, caller text not null default '', started_at timestamptz not null, seconds int not null);
+create index on phone_calls (started_at);
+create table settlements (id uuid primary key default gen_random_uuid(), partner text not null, month date not null, number text not null unique, amount numeric(14,2) not null, lines jsonb not null, closed_at timestamptz not null default now(), closed_by text not null, paid_on date, reference text not null default '', sent_at timestamptz, unique (partner, month));
+`,
 ]
 
 export async function migrate(): Promise<void> {

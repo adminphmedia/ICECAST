@@ -99,6 +99,7 @@ export async function capacity() {
       roomForStations: per === null || cpu === null ? null : Math.max(0, Math.floor((70 - cpu) / Math.max(per, 0.5))),
     })
   }
-  const free = out.filter(n => n.online && !n.maintenance).sort((a, b) => (a.cpuPercent95 ?? 0) - (b.cpuPercent95 ?? 0) || a.stations - b.stations)
+  // Servers added for a busy time go away again, so nothing gets its home there.
+  const guests = new Set((await q('select node_id from scale_servers where node_id is not null')).map(r => r.node_id as string)), free = out.filter(n => n.online && !n.maintenance && !guests.has(n.nodeId)).sort((a, b) => (a.cpuPercent95 ?? 0) - (b.cpuPercent95 ?? 0) || a.stations - b.stations)
   return { nodes: out, recommendedNodeId: free[0]?.nodeId ?? null }
 }

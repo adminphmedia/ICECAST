@@ -39,3 +39,13 @@ Program na plánování hudby může posílat soubory sám. Založ u stanice př
 
 ## Co přeruší vysílání
 Přidání nebo odebrání zdroje AutoDJ krátce odpojí posluchače. Změny skladeb, playlistů a programu ne.
+
+## Hlasové vstupy
+Moderátor může namluvit vstup předem a server ho vloží mezi dvě skladby, jako by mluvil živě.
+
+1. V **AutoDJ → Hlasové vstupy** klikni na **Nahrát vstup**, nebo vlož soubor.
+2. Vyber skladbu **před** a **po**, nebo přesný čas. Když nevybereš nic, vstup zazní na nejbližším přechodu.
+3. Nastav, o kolik vstup začne před koncem první skladby a kolik přesáhne do druhé. **Ztlumení hudby** −14 dB obvykle stačí.
+4. **Poslechnout přechod** přehraje přesně to, co uslyší posluchač.
+
+Ticho na začátku a konci se ořízne a hlasitost vyrovná samo. Vstup, na který nedošlo, má stav **Neodvysílán**. Uložením ho naplánuješ znovu.

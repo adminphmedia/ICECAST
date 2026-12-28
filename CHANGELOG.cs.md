@@ -1,5 +1,15 @@
 # Co je nového
 
+## 0.6.0
+- **Zdroje:** přepnutí při špatné kvalitě, až čtyři linky téhož programu najednou, příjem AES67 a Livewire ze studiové sítě.
+- **Zvuk:** Master_Me, jiná úprava pro řeč a hudbu, srovnání před a po s nahrávkami.
+- **AutoDJ a program:** hlasové vstupy s poslechem přechodu, automatické sestavení dalšího týdne.
+- **Reklama:** vkládání do HLS pro každého posluchače zvlášť, značky SCTE-35 dovnitř i ven, měsíční vyúčtování partnerům.
+- **Archiv:** denní pečeť s časovým razítkem, ověření a kontrola zámku na S3.
+- **Servery:** automatické přidání a odebrání podle počtu posluchačů, v mezích ceny a se schválením.
+- **Poslech po telefonu** přes SIP trunk, zapíná se příkazem `./phone.sh on`.
+- **Zkušební prostředí** vedle ostrého: `./install-test.sh`.
+
 ## 0.5.0
 - **Přepisy a AI:** co zaznělo, se dá hledat; sledovaná slova, shrnutí pořadů, otázky k archivu s odkazy na nahrávku, vysvětlení poruch, znalostní báze, doporučení pro hudbu a umělý hlas. Vše čeká na schválení a potřebuje klíč ke službě.
 - **Porovnání zvuku:** zda vstup, výstupy, FM a DAB+ hrají totéž a s jakým zpožděním, včetně srovnání zpoždění. Hledání reklam, znělek a skladeb podle zvuku.

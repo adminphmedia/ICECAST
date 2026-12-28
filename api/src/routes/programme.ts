@@ -11,7 +11,7 @@ import { playlistTracks, touchNode } from '../compile.ts'
 import { analyse, matchList, readList, readTags, songView, storageUse } from '../library.ts'
 import { command, stationReport } from '../live.ts'
 import { mediaPath, storeMedia } from '../media.ts'
-import { collisions, occurrences, type Occurrence, type Programme } from '../schedule.ts'
+import { collisions, dateIn, occurrences, type Occurrence, type Programme, weekday, zoned } from '../schedule.ts'
 import { signed } from '../clips.ts'
 import { csv } from '../tables.ts'
 import { run } from './nodes.ts'
@@ -38,7 +38,8 @@ const ProgrammeBody = z.object({
   if (p.kind !== 'info' && !p.refId) c.addIssue({ code: 'custom', path: ['refId'], message: { playlist: 'Choose a playlist', source: 'Choose a source', live: 'Choose a presenter' }[p.kind] })
 })
 const DjBody = z.object({ name: z.string().trim().min(1).max(100), username: z.string().regex(/^[^\s:]{1,60}$/).optional(), password: z.string().min(8).max(200).optional(), enabled: z.boolean().default(true), windows: z.array(z.object({ days: Days.min(1), from: Clock, to: Clock })).max(50).default([]), onlySchedule: z.boolean().default(false), record: z.boolean().default(false) })
-const programmeView = (p: Row) => ({ id: p.id, ...(p.data as Programme) })
+/** `auto` marks what the server has planned on its own. */
+const programmeView = (p: Row) => ({ id: p.id, auto: false as boolean, ...(p.data as Programme) })
 const playlistView = (p: Row, music: Row[]) => { const t = playlistTracks(p, music); return { id: p.id, name: p.name, enabled: p.enabled, ...p.data, trackCount: t.length, seconds: Math.round(t.reduce((n, m) => n + (m.meta.seconds ?? 0), 0)) } }
 
 export const zoneOf = async (st: Row) => (st.data.timezone as string) || (await settings()).timezone
@@ -153,7 +154,7 @@ export default async function (app: App) {
 
   // ---- queue ------------------------------------------------------------------------------------------------
   const SWITCH = { config: { perm: 'routing:switch' as const } }
-  const queue = (st: Row) => { const d = stationReport(st.node_id, st.id)?.dj; return { running: !!d, now: d?.now ?? null, next: d?.next ?? [] } }
+  const queue = (st: Row) => { const d = stationReport(st.node_id, st.id)?.dj; return { running: !!d, now: d?.now ?? null, next: (d?.next ?? []).map(({ voice, ...i }) => ({ ...i, /** A voice recorded in advance. */ voiceId: voice?.id ?? null })) } }
   app.get('/stations/:id/queue', { ...R, schema: { params: Id } }, async req => queue(await ask(req)))
   app.post('/stations/:id/queue', { ...SWITCH, schema: { params: Id, body: z.object({ fileId: z.uuid(), position: z.number().int().min(0).max(50).default(0) }) } }, async (req, rep) => { const st = await ask(req); await songOf(st, req.body.fileId); rep.code(201); return run(st.node_id, 'autodj.enqueue', { stationId: st.id, trackId: req.body.fileId, position: req.body.position, by: req.actor.username }) })
   app.put('/stations/:id/queue/:itemId', { ...SWITCH, schema: { params: Id.extend({ itemId: z.uuid() }), body: z.object({ position: z.number().int().min(0).max(50) }) } }, async (req, rep) => { const st = await ask(req); await run(st.node_id, 'autodj.move', { stationId: st.id, itemId: req.params.itemId, position: req.body.position }); rep.code(204) })
@@ -190,7 +191,7 @@ export default async function (app: App) {
   app.delete('/stations/:id/programmes/:programmeId', { ...SW, schema: { params: Pr } }, async (req, rep) => { const st = await ask(req), p = await oneProgramme(st, req.params.programmeId); await q('delete from programmes where id=$1', [p.id]); await changed(st); await audit(req, 'programme-delete', `${st.name}: ${p.data.title}`); rep.code(204) })
   /** One day of a regular programme: cancelled (null), changed, or back to normal (delete). */
   const On = Pr.extend({ date: Day })
-  const except = async (st: Row, id: string, date: string, x: object | null | undefined) => { const p = await oneProgramme(st, id), e = { ...(p.data.exceptions ?? {}) }; if (x === undefined) delete e[date]; else e[date] = x; const n = (await one('update programmes set data=$2 where id=$1 returning *', [p.id, JSON.stringify({ ...p.data, exceptions: e })]))!; await changed(st); return programmeView(n) }
+  const except = async (st: Row, id: string, date: string, x: object | null | undefined) => { const p = await oneProgramme(st, id), e = { ...(p.data.exceptions ?? {}) }; if (x === undefined) delete e[date]; else e[date] = x; const n = (await one('update programmes set data=$2 where id=$1 returning *', [p.id, JSON.stringify({ ...p.data, auto: undefined, exceptions: e })]))!; await changed(st); return programmeView(n) }
   app.put('/stations/:id/programmes/:programmeId/days/:date', { ...SW, schema: { params: On, body: z.object({ cancelled: z.boolean().default(false), startTime: Clock.optional(), durationMinutes: z.number().int().min(1).max(1440).optional(), title: z.string().trim().min(1).max(200).optional(), host: text(200).optional(), refId: z.uuid().nullable().optional() }) } }, async req => { const { cancelled, ...x } = req.body; return except(await ask(req), req.params.programmeId, req.params.date, cancelled ? null : x) })
   app.delete('/stations/:id/programmes/:programmeId/days/:date', { ...SW, schema: { params: On } }, async req => except(await ask(req), req.params.programmeId, req.params.date, undefined))
   app.get('/stations/:id/schedule', { ...SR, schema: { params: Id, querystring: Range } }, async req => {
@@ -200,15 +201,17 @@ export default async function (app: App) {
     return { timezone: await zoneOf(st), items, collisions: collisions(items), current: items.find(o => o.from <= now && o.to > now) ?? null }
   })
   /** A proposal of a week made of the playlists and presenters there are. Nothing is saved until somebody confirms it. */
-  app.post('/stations/:id/schedule/propose', { ...SW, schema: { params: Id } }, async req => {
-    const st = await ask(req), lists = (await q('select * from playlists where station_id=$1 and enabled order by position', [st.id])).filter(p => ['rotation', 'plan'].includes(p.data.kind)), djs = (await q("select * from sources where station_id=$1 and enabled and data->'dj' is not null and data->>'dj'<>'null' order by priority", [st.id])), hours = await q("select extract(hour from bucket at time zone $2)::int h, avg(l) a from (select bucket, sum(listeners_sum::float8/samples) l from samples where station_id=$1 and bucket>now()-interval '28 days' group by 1) x group by 1", [st.id, await zoneOf(st)])
-    if (!lists.length) throw invalid('id', 'no_playlists', 'Create at least one playlist first')
-    const slots = [[0, 6], [6, 10], [10, 14], [14, 18], [18, 22], [22, 24]] as const, loud = slots.map(([a, b]) => hours.filter(h => h.h >= a && h.h < b).reduce((n, h) => n + h.a, 0) / (b - a)), best = loud.indexOf(Math.max(...loud)) || 1
-    return { programmes: slots.map(([a, b], i) => {
-      const dj = i === best ? djs[0] : i === (best === 3 ? 1 : 3) ? djs[1] : undefined, p = lists[i % lists.length]!
-      return ProgrammeBody.parse({ title: dj ? dj.data.dj.displayName : p.name, host: dj?.data.dj.displayName ?? null, kind: dj ? 'live' : 'playlist', refId: dj?.id ?? p.id, days: dj ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 7], startTime: `${String(a).padStart(2, '0')}:00`, durationMinutes: (b - a) * 60 })
-    }), basedOn: { listenersKnown: hours.length > 0 } }
+  app.post('/stations/:id/schedule/propose', { ...SW, schema: { params: Id } }, async req => propose(await ask(req)))
+  // The server can also fill the free time on its own, every week. What people have entered stays untouched.
+  const Auto = z.object({ enabled: z.boolean(), day: z.number().int().min(1).max(7).default(7), time: Clock.default('20:00'), presenters: z.boolean().default(false) })
+  const autoView = (st: Row) => ({ ...Auto.parse(st.data.autoSchedule ?? { enabled: false }), lastRunAt: (st.data.autoSchedule?.lastRunAt ?? null) as string | null, lastResult: (st.data.autoSchedule?.lastResult ?? null) as { added: number; removed: number; error: string | null } | null })
+  app.get('/stations/:id/schedule/auto', { ...SR, schema: { params: Id } }, async req => autoView(await ask(req)))
+  app.put('/stations/:id/schedule/auto', { ...SW, schema: { params: Id, body: Auto } }, async req => {
+    const st = await ask(req), was = autoView(st)
+    await saveAuto(st, { ...req.body, lastRunAt: was.lastRunAt, lastResult: was.lastResult }); await audit(req, 'auto-schedule', st.name, { enabled: req.body.enabled })
+    return autoView((await one('select * from stations where id=$1', [st.id]))!)
   })
+  app.post('/stations/:id/schedule/auto/run', { ...SW, schema: { params: Id } }, async req => { const st = await ask(req), r = await autoSchedule(st); if (r.error) throw invalid('id', 'no_playlists', r.error); await audit(req, 'auto-schedule-run', st.name, r); return autoView((await one('select * from stations where id=$1', [st.id]))!) })
 
   // ---- presenters -------------------------------------------------------------------------------------------------------
   // A presenter is a source with its own address, name and password, allowed only at agreed times.
@@ -281,4 +284,51 @@ export function sendRange(req: FastifyRequest, rep: any, file: string, size: num
   if (start > end) return rep.code(416).header('Content-Range', `bytes */${size}`).send()
   rep.code(206).header('Content-Range', `bytes ${start}-${end}/${size}`).header('Content-Length', end - start + 1)
   return rep.send(createReadStream(file, { start, end }))
+}
+const saveAuto = (st: Row, a: object) => q("update stations set data=data||jsonb_build_object('autoSchedule',$2::jsonb) where id=$1", [st.id, JSON.stringify(a)])
+/** A week made of the playlists and presenters of a station. */
+async function propose(st: Row) {
+  const lists = (await q('select * from playlists where station_id=$1 and enabled order by position', [st.id])).filter(p => ['rotation', 'plan'].includes(p.data.kind)), djs = (await q("select * from sources where station_id=$1 and enabled and data->'dj' is not null and data->>'dj'<>'null' order by priority", [st.id])), hours = await q("select extract(hour from bucket at time zone $2)::int h, avg(l) a from (select bucket, sum(listeners_sum::float8/samples) l from samples where station_id=$1 and bucket>now()-interval '28 days' group by 1) x group by 1", [st.id, await zoneOf(st)])
+  if (!lists.length) throw invalid('id', 'no_playlists', 'Create at least one playlist first')
+  const slots = [[0, 6], [6, 10], [10, 14], [14, 18], [18, 22], [22, 24]] as const, loud = slots.map(([a, b]) => hours.filter(h => h.h >= a && h.h < b).reduce((n, h) => n + h.a, 0) / (b - a)), best = loud.indexOf(Math.max(...loud)) || 1
+  return { programmes: slots.map(([a, b], i) => {
+    const dj = i === best ? djs[0] : i === (best === 3 ? 1 : 3) ? djs[1] : undefined, p = lists[i % lists.length]!
+    return ProgrammeBody.parse({ title: dj ? dj.data.dj.displayName : p.name, host: dj?.data.dj.displayName ?? null, kind: dj ? 'live' : 'playlist', refId: dj?.id ?? p.id, days: dj ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 7], startTime: `${String(a).padStart(2, '0')}:00`, durationMinutes: (b - a) * 60 })
+  }), basedOn: { listenersKnown: hours.length > 0 } }
+}
+/** Puts the proposal into the hours of the coming week that nobody has planned, in place of what was put there the last time. */
+export async function autoSchedule(st: Row): Promise<{ added: number; removed: number; error: string | null }> {
+  const a = st.data.autoSchedule ?? { enabled: false }, tz = await zoneOf(st)
+  let r = { added: 0, removed: 0, error: null as string | null }
+  if (!await one("select 1 from playlists where station_id=$1 and enabled and data->>'kind' in ('rotation','plan')", [st.id])) r.error = 'Create at least one playlist first'
+  else if (!await one("select 1 from sources where station_id=$1 and enabled and data->>'kind'='autodj'", [st.id])) r.error = 'Add an AutoDJ source to the station first'
+  else {
+    const week = (await propose(st)).programmes.filter(p => p.kind === 'playlist' || a.presenters), min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
+    r = await tx(async c => {
+      const removed = (await c.query("delete from programmes where station_id=$1 and data->>'auto'='true' returning id", [st.id])).rowCount ?? 0, now = new Date()
+      const own = occurrences((await c.query('select * from programmes where station_id=$1', [st.id])).rows, now, new Date(now.getTime() + 8 * 86400e3), tz).filter(o => o.kind !== 'info')
+      let added = 0
+      // Every day on its own, because the free time differs from day to day.
+      for (let d = 1; d <= 7; d++) {
+        const date = dateIn(now.getTime() + d * 86400e3, tz), wd = weekday(date)
+        const busy = own.map(o => [Math.max(0, (o.from.getTime() - zoned(date, '00:00', tz).getTime()) / 60e3), Math.min(1440, (o.to.getTime() - zoned(date, '00:00', tz).getTime()) / 60e3)] as const).filter(([x, y]) => y > 0 && x < 1440 && y > x).sort((x, y) => x[0] - y[0])
+        for (const p of week.filter(p => p.days.includes(wd))) {
+          let at = min(p.startTime); const end = at + p.durationMinutes, free: [number, number][] = []
+          for (const [x, y] of busy) { if (y <= at || x >= end) continue; if (x > at) free.push([at, x]); at = Math.max(at, y) }
+          if (at < end) free.push([at, end])
+          for (const [x, y] of free) if (y - x >= 15) { added++; await c.query('insert into programmes(station_id,data) values ($1,$2)', [st.id, JSON.stringify({ ...p, days: [], date, startTime: `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(Math.floor(x % 60)).padStart(2, '0')}`, durationMinutes: Math.round(y - x), exceptions: {}, auto: true })]) }
+        }
+      }
+      return { added, removed, error: null }
+    })
+    await touchNode(st.node_id)
+  }
+  await saveAuto(st, { ...a, lastRunAt: new Date().toISOString(), lastResult: r })
+  return r
+}
+export async function tendSchedules(): Promise<void> {
+  for (const st of await q("select * from stations where active and (data->'autoSchedule'->>'enabled')::boolean")) {
+    const a = st.data.autoSchedule, tz = await zoneOf(st), today = dateIn(Date.now(), tz), at = zoned(today, a.time ?? '20:00', tz)
+    if (weekday(today) === (a.day ?? 7) && Date.now() >= at.getTime() && (!a.lastRunAt || Date.parse(a.lastRunAt) < at.getTime())) await autoSchedule(st)
+  }
 }

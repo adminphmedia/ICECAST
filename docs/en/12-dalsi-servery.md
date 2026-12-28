@@ -29,3 +29,15 @@ An instance can use the KH variant instead of Icecast 2.5. Choose it when you ne
 
 ## Maintenance
 Switch a node to maintenance before you work on it. Warnings about it being unavailable then do not appear. Restarting an instance disconnects listeners and encoders, and most reconnect by themselves.
+
+## Adding servers automatically
+When more listeners come than the servers can carry, ORCA proposes or adds another one. You find it in **Servers → Automatic adding**.
+
+1. Choose **Hetzner** and paste a token from its project with the right to write, or **Webhook** for another provider.
+2. Set the **most servers** and the **highest monthly price**. Nothing is ordered over these limits.
+3. Click **Try it**. Nothing is ordered, you see the price and how many servers fit the limit.
+4. Keep the **Propose** mode and approve each server. Turn on **Automatic** when you trust it.
+
+The new server installs everything by itself and takes some of the listeners. When the interest falls, the server is emptied and deleted. If the provider refuses to delete it, ORCA keeps trying and the page shows it, because the server costs money until then.
+
+We tried this with an imitation of Hetzner, not with a real account.

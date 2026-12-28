@@ -34,3 +34,8 @@ Přidání moderátora krátce odpojí posluchače, změna časů ne.
 
 ## Odbavovací program
 Když pořady posílá ORCA RadioAir, program na webu se bere z něj. Vlastní program stanice má přednost.
+
+## Sestavit týden automaticky
+Server umí navrhnout další týden podle těch minulých. V **Program → Automaticky** nastav den a čas, kdy se má týden sestavit, a zda smí přiřadit i moderátory. **Sestavit teď** to udělá hned.
+
+Doplní jen volná místa. Pořad, který upravíš, se stane ručním a server ho už nepřepíše.

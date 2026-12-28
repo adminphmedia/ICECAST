@@ -62,7 +62,8 @@ if [ $AFFECTS = true ] && [ -z "$KEEP" ] && [ -z "$YES" ] && [ -t 0 ]; then
   case "$A" in n*|N*) KEEP=1;; esac
 fi
 STARTED="\"$(now)\""
-dc() { docker compose --profile web "$@"; }
+P=""; ! grep -q "^ORCA_PHONE=1" .env || P="--profile phone"
+dc() { docker compose --profile web $P "$@"; }
 report running
 trap 'report failed "Interrupted"; exit 1' INT TERM
 
@@ -110,6 +111,8 @@ BROADCAST=""
 dc up -d --no-deps api || back "the administration did not start"
 healthy || back "the administration did not start"
 dc up -d --no-deps web || back "the web server did not start"
+# Phones are an addition: a problem there is no reason to go back.
+[ -z "$P" ] || dc up -d --no-deps phone || echo "The telephone part did not start. See: docker compose --profile phone logs phone"
 if [ -n "$KEEP" ] && [ $AFFECTS = true ]; then
   echo "The broadcasting part stays at the previous version. Bring it up to date later with: docker compose up -d node"
 else

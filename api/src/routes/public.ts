@@ -1,3 +1,4 @@
+import { feedOf, insertionOf } from '../insertion.ts'
 import { type App, z } from '../http.ts'
 import { q, one, type Row } from '../db.ts'
 import { invalid, notFound } from '../errors.ts'
@@ -6,7 +7,8 @@ import { createReadStream } from 'node:fs'
 import { bus, nowPlaying } from '../live.ts'
 import { dlsFile, imagePath, onAir } from '../playout.ts'
 import { listenUrl } from '../views.ts'
-import { withToken } from '../access.ts'
+import { env } from '../env.ts'
+import { accessOf, withToken } from '../access.ts'
 import { artworkOf } from '../library.ts'
 import { dls, metadataOf } from '../metadata.ts'
 import { fieldsOf } from '../integrations.ts'
@@ -18,7 +20,10 @@ import { codecLabel, playerPage } from '../player.ts'
 export async function streamsOf(st: Row) {
   const rows = await q("select o.*, p.data profile, i.active->'listenSockets' sockets, n.public_host from outputs o join instances i on i.id=o.instance_id join nodes n on n.id=i.node_id left join encoder_profiles p on p.id=o.profile_id where o.station_id=$1 and o.enabled order by o.position", [st.id])
   const until = new Date(Date.now() + 6 * 3600e3)
-  return rows.map(o => ({ url: withToken(listenUrl(o.public_host, o.sockets.find((s: Row) => s.type === 'normal').port, o.data.type === 'hls' ? `${o.mount_name}/live.m3u8` : o.mount_name), st, until), type: (o.data.type === 'hls' ? 'hls' : 'icecast') as string, codec: (o.data.type === 'hls' ? 'aac' : o.profile?.codec ?? null) as string | null, bitrateKbps: (o.data.type === 'hls' ? Math.max(...o.data.hls.bitratesKbps) : o.profile?.bitrateKbps ?? null) as number | null, label: o.data.type === 'hls' ? 'HLS' : o.profile ? codecLabel(o.profile.codec, o.profile.bitrateKbps) : o.data.name as string }))
+  // Advertising for each listener is in a list that the API makes; without it players go on with the broadcast itself.
+  const inserted = insertionOf(st).enabled && !accessOf(st).tokenRequired ? feedOf(st.id) : null
+  return rows.map(o => ({ ...direct(o), ...(inserted?.outputId === o.id ? { url: `${env.publicUrl}/ssai/${st.slug}/live.m3u8`, fallbackUrl: direct(o).url } : {}) }))
+  function direct(o: Row) { return { url: withToken(listenUrl(o.public_host, o.sockets.find((s: Row) => s.type === 'normal').port, o.data.type === 'hls' ? `${o.mount_name}/live.m3u8` : o.mount_name), st, until), type: (o.data.type === 'hls' ? 'hls' : 'icecast') as string, codec: (o.data.type === 'hls' ? 'aac' : o.profile?.codec ?? null) as string | null, bitrateKbps: (o.data.type === 'hls' ? Math.max(...o.data.hls.bitratesKbps) : o.profile?.bitrateKbps ?? null) as number | null, label: o.data.type === 'hls' ? 'HLS' : o.profile ? codecLabel(o.profile.codec, o.profile.bitrateKbps) : o.data.name as string  } }
 }
 /** A song without a cover gets the picture chosen for the station. */
 const withArt = (s: Row) => { const n = nowPlaying.get(s.id); return n ? { ...n, artworkUrl: n.artworkUrl ?? publicOf(s).defaultArtworkUrl } : null }

@@ -26,3 +26,12 @@ Vstupní zesílení, filtry, ekvalizér, kompresor, srovnání hlasitosti, ší�
 Když zvuk ze studia prochází vlastním procesorem, nech tady jen limiter. Dvojí komprese zní unaveně.
 
 Uložení změny posluchače krátce odpojí, viz *Výstupy a formáty*.
+
+## Master_Me
+Hotový řetězec úprav v jednom. Vyrovná hlasitost, doladí barvu a pohlídá špičky. Vyber předvolbu (streamování, podcast, EBU R128, řeč, hudba) a cílovou hlasitost. Jednotlivé ovladače měň, jen když víš, co dělají. Vlastní kompresor, AGC a vícepásmovou úpravu při něm vypni.
+
+## Jiná úprava pro řeč a hudbu
+Zapni **Jiná úprava pro řeč** a nastav jen to, co má být u řeči jinak. Server pozná, co hraje, a po nastavené době přejde na druhou úpravu. Nahoře vidíš, co právě poznal. Moderátor mluvící přes hudbu se může počítat jako hudba.
+
+## Srovnání před a po
+Klikni na **Porovnat před a po** a vyber délku, 30 sekund stačí. Dostaneš dvě nahrávky téhož místa a čísla k nim: hlasitost, dynamiku, špičky, barvu a stereo. Vysílání se nepřeruší. Srovnání se po 30 dnech samo smaže.

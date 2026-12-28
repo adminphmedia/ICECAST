@@ -21,6 +21,11 @@ export const env = {
   stateDir: process.env.ORCA_STATE_DIR ?? '/state',
   /** Folder for further copies of backups, usually on another machine. */
   backupCopyDir: process.env.ORCA_BACKUP_COPIES ?? '/backup-copy',
+  /** Only for tests: advertising files may come from addresses inside the network. */
+  allowPrivateAds: process.env.ORCA_ALLOW_PRIVATE_ADS === '1',
+  /** test = a second installation for trying things. Nothing is sent out of it. */
+  environment: (process.env.ORCA_ENVIRONMENT === 'test' ? 'test' : 'production') as 'test' | 'production',
+  testAllow: (process.env.ORCA_TEST_ALLOW ?? '').split(',').map(s => s.trim()).filter(Boolean),
   trustProxy: process.env.TRUST_PROXY === '1',
   /** How the API reaches Icecast on the same machine, for listening in the administration. */
   localNodeHost: process.env.ORCA_NODE_HOST ?? '127.0.0.1',

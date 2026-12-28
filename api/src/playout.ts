@@ -1,3 +1,4 @@
+import { endBreak, insertionOf, startBreak } from './insertion.ts'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID, createHash } from 'node:crypto'
 import { q, one, type Row } from './db.ts'
@@ -90,10 +91,21 @@ export async function applyState(link: Row, state: State): Promise<{ missingImag
   // Two linked programs (main and backup studio): the one that is on air wins.
   if (!before || before.linkId === link.id || !heard(st, before) || (l.sourceId !== before.sourceId && heard(st, l))) current.set(link.station_id, l)
   await q('update playout_links set state=$2, last_seen_at=now(), app=coalesce($3,app), app_version=coalesce($4,app_version) where id=$1', [link.id, JSON.stringify(state), state.app?.name ?? null, state.app?.version ?? null])
+  await playoutBreak(link.station_id, l)
   await publish(link.station_id)
   return { missingImages: [...new Set(imagesOf(state).filter((h): h is string => !!h && !have.has(h)))] }
 }
 
+/** Advertising announced by the playout program is a break: from the first spot to the first item that is something else. */
+async function playoutBreak(stationId: string, l: Live): Promise<void> {
+  const st = await one("select * from stations where id=$1 and (insertion->>'enabled')::boolean", [stationId]), n = l.state.now
+  if (!st || !insertionOf(st).fromPlayout || !heard(st, l)) return
+  const at = n?.startedAt ? new Date(Math.min(Date.parse(n.startedAt), Date.now())) : new Date()
+  if (n?.kind !== 'spot') { await endBreak(stationId, at, ['playout']); return }
+  // Spots that follow at once are known in advance, so the whole length of the break is known too.
+  let ms = n.durationMs ?? 0; for (const x of l.state.next) { if (x.kind !== 'spot' || !x.durationMs || !ms) break; ms += x.durationMs }
+  await startBreak(st, { at, seconds: ms ? ms / 1000 : null, source: 'playout', note: n.title ?? n.text ?? '' })
+}
 const told = new Map<string, string>()
 const streamed = new Map<string, string>()
 /** Copies the item on air to the public title, history, players and the title inside the audio. Called on every report, picture and source switch; a switch sends the title again. */
