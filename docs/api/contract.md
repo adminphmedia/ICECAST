@@ -1,4 +1,4 @@
-# API kontrakt – ORCA STREAM API (v1, server 0.7.0)
+# API kontrakt – ORCA STREAM API (v1, server 0.7.1)
 
 Backend pro administraci. UI (Lovable) mluví **jen** s tímto API, nikdy přímo s Icecastem. Icecast **2.5.0**, volitelně Icecast KH.
 

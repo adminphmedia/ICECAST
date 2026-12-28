@@ -1,5 +1,8 @@
 # Co je nového
 
+## 0.7.1
+- **Administrace přímo na serveru:** příkaz `sudo ./ui.sh setup` ji zprovozní na vlastní adrese a každou změnu z GitHubu nasadí sám. Verze, která se nepovede sestavit, se nepoužije. Návrat ke starší: `sudo ./ui.sh --back`.
+
 ## 0.7.0
 - **Moderátoři:** každý živý vstup se uloží jako samostatná nahrávka bez ostatního vysílání.
 - **AutoDJ:** skupiny playlistů s přesným pořadím, vlastní náběh, doznění a překrytí u každé skladby, přechody podle hlasitosti.

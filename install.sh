@@ -17,7 +17,8 @@ if [ -n "${1:-}" ]; then
   case "$1" in *[!a-zA-Z0-9.-]*) echo "Enter only the name of the server, for example stream.example.org"; exit 1;; esac
   set_ ORCA_DOMAIN "$1"
 fi
-[ -z "${2:-}" ] || set_ CORS_ORIGINS "$2"
+U="$(get ORCA_UI_DOMAIN)"; case "$U" in ""|http:*) ;; *) U="https://$U";; esac
+[ -z "${2:-}" ] || set_ CORS_ORIGINS "${U:+$U,}$2"
 D="$(get ORCA_DOMAIN)"
 if [ -n "$D" ]; then set_ SITE "$D"; set_ PUBLIC_URL "https://$D"; else set_ SITE "http://localhost:8081"; set_ PUBLIC_URL "http://localhost:8081"; fi
 

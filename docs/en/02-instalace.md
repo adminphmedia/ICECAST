@@ -21,7 +21,7 @@ cd orca
 The first value is the domain of the server, the second is the address of the administration. The script creates the file `.env` with random passwords, builds the programs and starts them. The first run takes several minutes. At the end it prints a **one-time code** for the first sign-in.
 
 ## First sign-in
-1. In the administration, set the variable `VITE_API_URL` to the address of the server, for example `https://stream.example.org`.
+1. In the administration, set the variable `VITE_API_URL` to the address of the server, for example `https://stream.example.org`, and `VITE_DEMO` to `false`. When the server itself shows the administration (`./ui.sh setup`, see the chapter on updates), this is set by itself.
 2. Open the administration. It has no administrator yet, so it offers to create one.
 3. Enter the one-time code, a name and a password.
 4. Turn on two-step verification in the account menu.
