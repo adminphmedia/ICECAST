@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { closeSync, cpSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { cpus } from 'node:os'
 import { join } from 'node:path'
@@ -187,6 +188,9 @@ async function recall(s: Stn): Promise<Dj> {
 async function applyStation(d: DesiredState['stations'][0]): Promise<void> {
   const dir = stnDir(d.id), file = `${dir}/engine.liq`
   mkdirSync(dir, { recursive: true })
+  // The station has just moved here and its music is already waiting.
+  const spare = `${DATA}/spare/${d.id}`
+  if (existsSync(spare)) { if (!existsSync(`${dir}/media`)) renameSync(spare, `${dir}/media`); else rmSync(spare, { recursive: true, force: true }) }
   let mediaError: Error | null = null
   // A failed download must not hold back the rest of the station.
   try { await files(`${dir}/media`, d.media) } catch (e) { mediaError = e as Error }
@@ -234,6 +238,8 @@ async function apply(next: DesiredState): Promise<void> {
   const errors: string[] = [], attempt = async (f: () => Promise<void>) => { try { await f() } catch (e) { errors.push((e as Error).message); log((e as Error).message) } }
   await attempt(() => files(`${DATA}/web/files`, next.webFiles ?? []))
   setGates(next.gates ?? {})
+  const spare = `${DATA}/spare`, keep = next.spare ?? []
+  if (existsSync(spare)) for (const id of readdirSync(spare)) if (!keep.some(s => s.id === id) && !next.stations.some(s => s.id === id)) rmSync(`${spare}/${id}`, { recursive: true, force: true })
   if (next.geo) await attempt(async () => { const f = `${DATA}/geo-${next.geo!.slice(0, 16)}.mmdb`; await download('geo', next.geo!, f); await loadGeo(f, next.geo!); for (const x of readdirSync(DATA)) if (/^geo-.*\.mmdb$/.test(x) && !f.endsWith(x)) rmSync(`${DATA}/${x}`) })
   hlsClean(new Set(next.stations.flatMap(d => (d.hls ?? []).map(h => h.mountName))))
   // Engines of removed stations stop before their mounts disappear.
@@ -246,6 +252,8 @@ async function apply(next: DesiredState): Promise<void> {
   await Promise.all(Array.from({ length: 3 }, async () => { for (let d = todo.shift(); d; d = todo.shift()) { const x = d; await attempt(() => applyStation(x)) } }))
   await attempt(() => applyRecorders(next.stations.flatMap(d => d.recorders.map(r => ({ ...r, stationId: d.id }))), next.storage))
   applyMonitors(next)
+  // Copies for other servers may take long, so they are not waited for.
+  void (async () => { for (const s of keep) await files(`${spare}/${s.id}`, s.media).catch(e => log(`Copy for a standby: ${(e as Error).message}`)) })()
   applied = next.revision
   applyError = errors.length ? errors.join(' | ').slice(0, 1000) : null
   failedRevision = errors.length ? next.revision : 0
@@ -407,7 +415,7 @@ function readAccess(i: Inst): void {
     if (piece) { if (!/^ORCA-/.test(m[9]!)) hlsRequest(piece[1]!, Date.now(), m[1]!, m[9] === '-' ? null : m[9]!, m[8] === '-' ? null : m[8]!, Number(m[7])); continue }
     if (m[6] !== '200') continue
     const info = i.d.publicMounts[mount], t = /^(\d+)\/(\w+)\/(\d+):(\d+):(\d+):(\d+) ([+-])(\d\d)(\d\d)$/.exec(m[3]!)
-    if (!info || !t || /^ORCA-/.test(m[9]!)) continue
+    if (!info || !t || /^(ORCA-|Icecast)/.test(m[9]!)) continue
     const ended = Date.UTC(+t[3]!, MONTHS.indexOf(t[2]!), +t[1]!, +t[4]!, +t[5]!, +t[6]!) - (t[7] === '+' ? 1 : -1) * (+t[8]! * 60 + +t[9]!) * 60_000
     queue.sessions.push({ instanceId: i.d.id, mountName: mount, stationId: info.stationId, codec: info.codec, bitrate: info.bitrate, endedAt: new Date(ended).toISOString(), duration: Number(m[10]), ip: m[1]!, username: m[2] === '-' ? null : m[2]!, userAgent: m[9] === '-' ? null : m[9]!, referer: m[8] === '-' ? null : m[8]!, bytesOut: Number(m[7]) })
     dirty = true
@@ -448,6 +456,8 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   'mount.listeners': async a => instOf(a).ice.listeners(a.mount),
   'mount.kill-listener': async a => void await instOf(a).ice.get('killclient', { mount: a.mount, id: a.listenerId }),
   'mount.move': async a => void await instOf(a).ice.get('moveclients', { mount: a.mount, destination: a.destination, ...(a.listenerId ? { id: a.listenerId } : {}) }),
+  /** Sends away some of the listeners before maintenance; their players connect again, now to another server. */
+  'mount.drain': async a => { const i = instOf(a); for (const l of (await i.ice.listeners(a.mount)).slice(0, a.count)) await i.ice.get('killclient', { mount: a.mount, id: l.id }).catch(() => {}) },
   'mount.metadata': async a => {
     const s = [...stations.values()].find(s => s.d.id === instOf(a).d.publicMounts[a.mount]?.stationId)
     if (s?.status) return void await engineCommand(socketOf(s), `orca.meta ${JSON.stringify({ artist: a.artist ?? '', title: a.title })}`)
@@ -467,6 +477,23 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
       return { time: m?.[1] ?? /\[([^\]]+)\]/.exec(text)?.[1] ?? null, level: m ? { EROR: 'error', WARN: 'warning', INFO: 'information', DBUG: 'debug', MARK: 'mark' }[m[2] ?? ''] ?? null : null, text }
     })
   },
+  /** Finds words in everything the server has written down. */
+  'logs.search': async a => {
+    const words = String(a.search).toLowerCase(), out: { source: string; id: string | null; time: string | null; text: string }[] = []
+    const files: [string, string | null, string][] = [['agent', null, `${DATA}/agent/agent.log`], ...[...instances.values()].flatMap(i => ['error', 'access'].map(k => [`icecast-${k}`, i.d.id, `${instDir(i.d.id)}/log/${k}.log`] as [string, string, string])), ...[...stations.values()].map(s => ['engine', s.d.id, `${stnDir(s.d.id)}/engine.log`] as [string, string, string])]
+    for (const [source, id, f] of files) {
+      if (a.source && a.source !== source || !existsSync(f)) continue
+      const size = statSync(f).size, fd = openSync(f, 'r'), b = Buffer.alloc(Math.min(size, 5e6))
+      readSync(fd, b, 0, b.length, size - b.length); closeSync(fd)
+      // Addresses may contain passwords.
+      out.push(...b.toString('utf8').split('\n').filter(l => l.toLowerCase().includes(words)).slice(-a.lines).map(l => ({ source, id, time: /\d{4}[-/]\d\d[-/]\d\d[T ]+\d\d:\d\d:\d\d/.exec(l)?.[0]?.replace(/\s+/, ' ').replaceAll('/', '-') ?? /\[([^\]]{10,40})\]/.exec(l)?.[1] ?? null, text: l.slice(0, 1000).replace(/\/\/[^@/\s]*@/g, '//…@').replace(/(token|pass|password|key)=[^&\s"]+/gi, '$1=…') })))
+    }
+    return out
+  },
+  /** The way to another computer and the losses on it. */
+  'net.trace': a => new Promise((done, fail) => execFile('mtr', ['-j', '-c', '5', '-i', '0.5', '-w', String(a.host)], { timeout: 35_000 }, (e, text: string) => {
+    try { done((JSON.parse(text).report.hubs as Record<string, number | string>[]).map(h => ({ hop: Number(h.count), host: h.host === '???' ? null : h.host, lossPercent: h['Loss%'], averageMs: h.Avg, worstMs: h.Wrst }))) } catch { fail(new Error(e?.message.includes('ENOENT') ? 'The program mtr is missing on the server' : 'The way could not be measured')) }
+  })),
   'engine.meta': async a => void await engineCommand(socketOf(stnOf(a)), `orca.meta ${JSON.stringify({ artist: a.artist, title: a.title })}`),
   'autodj.skip': async a => { const s = stnOf(a); if (s.dj) await engineCommand(socketOf(s), `orca.skip ${s.dj.d.sourceId}`) },
   'autodj.enqueue': async a => { const s = stnOf(a), i = (await recall(s)).enqueue(a.trackId, a.position ?? 0, a.by ?? 'admin'); await tendDj(s); return i },
@@ -481,7 +508,10 @@ const COMMANDS: Record<string, (a: any) => Promise<unknown>> = {
   },
   'insert.stop': async a => void await engineCommand(socketOf(stnOf(a)), 'orca.insert -'),
   /** Points for drawing the sound of a file, and its loudness. */
-  'media.analyse': async a => { const s = stnOf(a), t = s.d.media.find(m => m.id === a.fileId); if (!t) throw new Error('The file is not on this server yet'); return analyse(`${stnDir(s.d.id)}/media/${t.id}${t.ext}`) },
+  'media.analyse': async a => {
+    if (a.sha256) { const f = `${DATA}/tmp-${a.fileId}${a.ext}`; try { await download(a.fileId, a.sha256, f); return await analyse(f) } finally { rmSync(f, { force: true }) } }
+    const s = stnOf(a), t = s.d.media.find(m => m.id === a.fileId); if (!t) throw new Error('The file is not on this server yet'); return analyse(`${stnDir(s.d.id)}/media/${t.id}${t.ext}`)
+  },
   'script.check': async a => checkScript(a.code),
   'engine.release': async a => void await engineCommand(socketOf(stnOf(a)), `orca.release ${a.sourceId}`),
   'archive.extract': async a => { const r = await extract(a); try { await upload(a.clipId, r.file, { stationId: a.stationId, kind: 'clip', ext: r.ext }) } finally { rmSync(r.file, { force: true }) } },

@@ -14,7 +14,8 @@ export function clock(at: number, tz: string): { day: number; minutes: number; h
   return { day: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(p.weekday!) + 1, minutes: Number(p.hour) * 60 + Number(p.minute), hour: `${p.year}-${p.month}-${p.day}T${p.hour}` }
 }
 const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
-function inTime(p: DjPlaylist, c: { day: number; minutes: number }): boolean {
+function inTime(p: DjPlaylist, c: { day: number; minutes: number }, at: number): boolean {
+  if ((p.startsAt && at < Date.parse(p.startsAt)) || (p.endsAt && at >= Date.parse(p.endsAt))) return false
   if (p.fromTime && p.toTime && p.fromTime !== p.toTime) {
     const a = minutesOf(p.fromTime), b = minutesOf(p.toTime), late = a > b && c.minutes < b
     if (a < b ? c.minutes < a || c.minutes >= b : c.minutes < a && c.minutes >= b) return false
@@ -81,7 +82,7 @@ export class Dj {
   }
   private pick(at: number): Item | null {
     const past: Played[] = [...this.s.history, ...(this.s.now ? [{ ...this.s.now, at: this.s.now.playAt }] : []), ...this.s.upcoming.map(i => ({ ...i, at: i.playAt }))]
-    const c = clock(at, this.d.timezone), on = this.d.playlists.filter(p => p.trackIds.length && inTime(p, c)), plan = this.planAt(at)
+    const c = clock(at, this.d.timezone), on = this.d.playlists.filter(p => p.trackIds.length && inTime(p, c, at)), plan = this.planAt(at)
     for (const p of on) {
       const mine = past.findLast(h => h.playlistId === p.id)
       const due = p.kind === 'hourly' ? c.minutes % 60 >= p.atMinute && c.minutes % 60 < p.atMinute + 10 && (!mine || clock(mine.at, this.d.timezone).hour !== c.hour)
@@ -96,7 +97,7 @@ export class Dj {
     const p = list.find(p => (x -= p.weight) <= 0) ?? list.at(-1)
     if (p) { const t = this.from(p, at, past); if (t) return this.item(t, p, at) }
     // No playlist fits: any song is better than silence.
-    const any: DjPlaylist = { id: 'any', name: '', kind: 'rotation', order: 'random', weight: 1, everySongs: 0, everyMinutes: 0, atMinute: 0, interrupt: false, music: true, days: [], fromTime: null, toTime: null, trackIds: this.d.tracks.map(t => t.id) }
+    const any: DjPlaylist = { id: 'any', name: '', kind: 'rotation', order: 'random', weight: 1, everySongs: 0, everyMinutes: 0, atMinute: 0, interrupt: false, music: true, days: [], fromTime: null, toTime: null, trackIds: this.d.tracks.filter(t => !t.spot).map(t => t.id) }
     const t = this.from(any, at, past)
     return t ? this.item(t, { ...any, id: null as never }, at) : null
   }
@@ -130,7 +131,7 @@ export class Dj {
   /** Hourly things that must not wait for the end of a song. */
   urgent(now: number): Item | null {
     const c = clock(now, this.d.timezone)
-    for (const p of this.d.playlists) if (p.kind === 'hourly' && p.interrupt && p.trackIds.length && inTime(p, c) && c.minutes % 60 === p.atMinute) {
+    for (const p of this.d.playlists) if (p.kind === 'hourly' && p.interrupt && p.trackIds.length && inTime(p, c, now) && c.minutes % 60 === p.atMinute) {
       const done = [...this.s.history, ...(this.s.now ? [{ ...this.s.now, at: this.s.now.playAt }] : [])].some(h => h.playlistId === p.id && clock(h.at, this.d.timezone).hour === c.hour)
       if (done) continue
       this.s.upcoming = this.s.upcoming.filter(i => i.playlistId !== p.id)

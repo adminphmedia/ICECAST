@@ -150,11 +150,11 @@ export async function recordGap(node: Row): Promise<void> {
 
 export async function incidentStations(i: Row): Promise<string[]> { return i.station_id ? [i.station_id] : (await q('select id from stations where node_id=$1 and active order by name', [i.node_id])).map(s => s.id) }
 export async function incidentView(i: Row, lang: Lang, only: Set<string> | null = null) {
-  const [ids, problems, clip] = await Promise.all([incidentStations(i), q('select type, severity, value, detail, started_at, ended_at from problems where incident_id=$1 order by started_at', [i.id]), one("select id from clips where incident_id=$1 and status='ready' and kind='incident' order by created_at limit 1", [i.id])])
+  const [ids, problems, clip] = await Promise.all([incidentStations(i), q('select id, type, severity, value, detail, started_at, ended_at from problems where incident_id=$1 order by started_at', [i.id]), one("select id from clips where incident_id=$1 and status='ready' and kind='incident' order by created_at limit 1", [i.id])])
   return {
     id: i.id as string, number: i.number as number, severity: i.severity as Severity, state: i.state as 'open' | 'acknowledged' | 'resolved', type: i.type as string, title: title(i.type, i.params.name ?? '', lang), causeCode: i.cause as string | null, cause: causeText(i.cause, lang),
     stationIds: only ? ids.filter(x => only.has(x)) : ids, nodeId: i.node_id as string, affectedListeners: i.affected_listeners as number, startedAt: i.started_at as Date, endedAt: i.ended_at as Date | null, acknowledgedBy: i.acknowledged_by as string | null, muted: i.muted as boolean,
-    mergedAlarms: problems.length, active: problems.some(p => !p.ended_at), problems: problems.map(p => ({ type: p.type as string, severity: p.severity as string, value: p.value as number | null, detail: p.detail as Record<string, unknown>, startedAt: p.started_at as Date, endedAt: p.ended_at as Date | null })), hasRecording: !!clip,
+    mergedAlarms: problems.length, active: problems.some(p => !p.ended_at), problems: problems.map(p => ({ id: p.id as string, type: p.type as string, severity: p.severity as string, value: p.value as number | null, detail: p.detail as Record<string, unknown>, startedAt: p.started_at as Date, endedAt: p.ended_at as Date | null })), hasRecording: !!clip, publicText: i.public_text as { cs: string; en: string } | null, hasPostmortem: !!i.postmortem,
   }
 }
 

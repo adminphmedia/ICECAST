@@ -73,10 +73,15 @@ export async function build(stations: Row[], d: Pick<ReportData, 'blocks' | 'lan
 }
 
 const font = (n: string) => `${dirname(createRequire(import.meta.url).resolve('dejavu-fonts-ttf/package.json'))}/ttf/${n}.ttf`
-export async function pdf(title: string, subtitle: string, tables: Table[], lang: 'cs' | 'en', color = '#1f6feb'): Promise<Buffer> {
-  const doc = new PDFDocument({ size: 'A4', margins: { top: 48, bottom: 48, left: 42, right: 42 }, bufferPages: true, info: { Title: title } }), parts: Buffer[] = [], done = new Promise<void>(r => doc.on('end', r))
+/** An empty A4 page with fonts that have Czech letters. */
+export function document(title: string) {
+  const doc = new PDFDocument({ size: 'A4', margins: { top: 48, bottom: 48, left: 42, right: 42 }, bufferPages: true, info: { Title: title } }), parts: Buffer[] = []
   doc.on('data', (b: Buffer) => parts.push(b))
   doc.registerFont('text', font('DejaVuSans')).registerFont('bold', font('DejaVuSans-Bold'))
+  return { doc, done: new Promise<Buffer>(r => doc.on('end', () => r(Buffer.concat(parts)))) }
+}
+export async function pdf(title: string, subtitle: string, tables: Table[], lang: 'cs' | 'en', color = '#1f6feb'): Promise<Buffer> {
+  const { doc, done } = document(title)
   const width = doc.page.width - 84, bottom = () => doc.page.height - 60, num = (v: Cell) => v === null || v === undefined ? '' : typeof v === 'number' ? new Intl.NumberFormat(lang === 'cs' ? 'cs-CZ' : 'en-GB', { maximumFractionDigits: 1 }).format(v) : String(v)
   doc.font('bold').fontSize(20).fillColor('#15181d').text(title).font('text').fontSize(10).fillColor('#5b6472').text(subtitle).moveDown(1.2)
   for (const t of tables) {
@@ -111,8 +116,7 @@ export async function pdf(title: string, subtitle: string, tables: Table[], lang
   const pages = doc.bufferedPageRange().count
   for (let i = 0; i < pages; i++) { doc.switchToPage(i); doc.page.margins.bottom = 0; doc.font('text').fontSize(7).fillColor('#5b6472').text(`ORCA STREAM · ${L[lang].page} ${i + 1} / ${pages}`, 42, doc.page.height - 34, { width, align: 'right', lineBreak: false }) }
   doc.end()
-  await done
-  return Buffer.concat(parts)
+  return done
 }
 export function render(format: ReportData['format'], title: string, subtitle: string, tables: Table[], lang: 'cs' | 'en'): Promise<Buffer> | Buffer {
   if (format === 'pdf') return pdf(title, subtitle, tables, lang)

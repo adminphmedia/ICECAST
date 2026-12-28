@@ -10,4 +10,12 @@ services:
     ulimits: { nofile: 65536 }
     stop_grace_period: 15s
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
-volumes: { node: {} }
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment: { SITE: "${SITE:-:80}" }
+    volumes: [./deploy/Caddyfile.node:/etc/caddy/Caddyfile:ro, web:/data]
+    profiles: [web]
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+volumes: { node: {}, web: {} }

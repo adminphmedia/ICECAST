@@ -1,4 +1,5 @@
 import { accessOf, isLimited, tokenSecret, withToken } from './access.ts'
+import type { Access } from './access.ts'
 import { geoSha } from './geo.ts'
 import { createHash } from 'node:crypto'
 import { q, one, type Row } from './db.ts'
@@ -6,6 +7,7 @@ import { decrypt, derive } from './crypto.ts'
 import { wakeNode } from './live.ts'
 import { mergeRules, SERVER_PROBLEMS, type ArchiveStorage, type MonitorRules, type MonitorTarget, type ProbeTarget, type RecorderTarget } from './monitoring.ts'
 import { occurrences } from './schedule.ts'
+import { edgeOutputs, relayAddresses } from './network.ts'
 import { listenUrl } from './views.ts'
 import { type IcecastConfig, Mount, renderIcecast, renderKh, type RenderContext } from './icecast.ts'
 
@@ -24,13 +26,17 @@ export type DesiredState = {
   probes: ProbeTarget[]; probeSeconds: number
   storage: ArchiveStorage | null
   /** Stations with a limited access, and the database of countries for them. */
-  gates: Record<string, { countryMode: 'off' | 'allow' | 'deny'; countries: string[]; allowNetworks: string[]; denyNetworks: string[]; tokenSecret: string | null; maxPerIp: number | null }>; geo: string | null
+  gates: Record<string, { countryMode: 'off' | 'allow' | 'deny'; countries: string[]; allowNetworks: string[]; denyNetworks: string[]; tokenSecret: string | null; maxPerIp: number | null; relayPass?: string }>; geo: string | null
+  /** Files of stations that would move here after a failure of their server. */
+  spare: { id: string; media: { id: string; sha256: string; ext: string }[] }[]
 }
 
-export type DjTrack = { id: string; ext: string; artist: string | null; title: string; seconds: number | null; cueIn: number | null; cueOut: number | null; gainDb: number; weight: number; category: string | null; folder: string }
+export type DjTrack = { id: string; ext: string; artist: string | null; title: string; seconds: number | null; cueIn: number | null; cueOut: number | null; gainDb: number; weight: number; category: string | null; folder: string; /** Never chosen as music. */ spot?: boolean }
 export type DjPlaylist = {
   id: string; name: string; kind: 'rotation' | 'songs' | 'minutes' | 'hourly' | 'plan'; order: 'shuffle' | 'random' | 'sequential'; weight: number; everySongs: number; everyMinutes: number; atMinute: number; interrupt: boolean; music: boolean
   days: number[]; fromTime: string | null; toTime: string | null; trackIds: string[]
+  /** Advertising: plays only between these times. */
+  startsAt?: string; endsAt?: string
 }
 export type DjState = { sourceId: string; timezone: string; crossfadeSeconds: number; artistMinutes: number; titleMinutes: number; playlists: DjPlaylist[]; tracks: DjTrack[] }
 
@@ -83,8 +89,8 @@ function processing(v: string, p: Row): string[] {
   return out
 }
 
-type Ctx = { schedule: Row[]; playlists: Row[]; instances: Row[]; sources: Row[]; outputs: Row[]; profiles: Map<string, Row>; allOutputs: Row[] }
-const portOf = (i: Row) => (i.active as IcecastConfig).listenSockets.find(s => s.type === 'normal' && !s.shoutcastCompat)!.port
+type Ctx = { schedule: Row[]; playlists: Row[]; instances: Row[]; sources: Row[]; outputs: Row[]; profiles: Map<string, Row>; allOutputs: Row[]; /** Outputs of stations from other servers. */ edges: Row[]; campaigns: Row[] }
+export const portOf = (i: Row) => (i.active as IcecastConfig).listenSockets.find(s => s.type === 'normal' && !s.shoutcastCompat)!.port
 
 export function routesFor(station: Row, outputId: string, sources: Row[]): Row[] {
   const enabled = sources.filter(s => s.enabled)
@@ -189,14 +195,17 @@ function programme(st: Row, ctx: Ctx, sources: Row[], media: Row[]) {
       ...list.filter(o => o.kind === 'live' && o.refId === s.id).map(o => ({ from: new Date(o.from.getTime() - 600e3).toISOString(), to: o.to.toISOString() })),
     ]
   }
-  const music = media.filter(m => m.station_id === st.id && m.kind === 'music')
+  const music = media.filter(m => m.station_id === st.id && m.kind === 'music'), ads = campaignsOf(st, ctx), spots = spotsOf(ads, media)
   const dj: DjState | null = auto ? {
     sourceId: auto.id, timezone: tz, crossfadeSeconds: auto.data.autodj?.crossfadeSeconds ?? 3, artistMinutes: auto.data.autodj?.artistMinutes ?? 30, titleMinutes: auto.data.autodj?.titleMinutes ?? 120,
-    playlists: ctx.playlists.filter(p => p.station_id === st.id && p.enabled).map(p => ({ id: p.id, name: p.name, ...p.data, trackIds: playlistTracks(p, music).map(m => m.id) })),
-    tracks: music.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: m.meta.artist ?? null, title: m.meta.title ?? m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: m.meta.weight ?? 1, category: m.meta.category ?? null, folder: m.meta.folder ?? '' })),
+    playlists: ctx.playlists.filter(p => p.station_id === st.id && p.enabled).map(p => ({ id: p.id, name: p.name, ...p.data, trackIds: playlistTracks(p, music).map(m => m.id) })).concat(ads.map(c => ({ id: c.id, name: c.name, kind: 'minutes', order: 'shuffle', weight: 1, everySongs: 0, everyMinutes: c.data.everyMinutes, atMinute: 0, interrupt: false, music: false, days: c.data.weekdays, fromTime: c.data.hours?.from ?? null, toTime: c.data.hours?.to ?? null, startsAt: c.data.from, endsAt: c.data.to, trackIds: spots.filter(m => c.data.spotIds.includes(m.id)).map(m => m.id) }))),
+    tracks: music.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: m.meta.artist ?? null, title: m.meta.title ?? m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: m.meta.weight ?? 1, category: m.meta.category ?? null, folder: m.meta.folder ?? '' })).concat(spots.map(m => ({ id: m.id, ext: fileRef(m).ext, artist: null, title: m.meta.advertiser || m.name.replace(/\.[^.]+$/, ''), seconds: m.meta.seconds ?? null, cueIn: m.meta.cueIn ?? null, cueOut: m.meta.cueOut ?? null, gainDb: m.meta.gainDb ?? 0, weight: 1, category: null, folder: '', spot: true }) as never)),
   } : null
   return { plan, windows, dj }
 }
+/** Campaigns that this station puts on air. */
+const campaignsOf = (st: Row, ctx: Ctx) => ctx.campaigns.filter(c => !c.data.stationIds.length || c.data.stationIds.includes(st.id))
+const spotsOf = (ads: Row[], media: Row[]) => media.filter(m => m.kind === 'spot' && m.meta.status === 'approved' && ads.some(c => c.data.spotIds.includes(m.id)))
 /** Chosen songs in their order, then everything from the chosen categories and folders. */
 export function playlistTracks(p: Row, music: Row[]): Row[] {
   const own = (p.data.fileIds as string[]).map(id => music.find(m => m.id === id)).filter((m): m is Row => !!m), has = new Set(own.map(m => m.id))
@@ -228,7 +237,7 @@ export function managedMounts(inst: Row, ctx: Ctx, stations: Row[]): { mounts: M
         managed: true, stationId: st.id, mountName: o.mount_name, username: 'source', password: outputSecret(o.id), // Our own monitor, recorder and check must not take places of listeners.
         maxListeners: limits.length && Math.min(...limits) > 0 ? Math.min(...limits) + 3 : limits.length ? 0 : null, streamName: st.name, streamDescription: st.data.description || null,
         streamUrl: st.data.website || null, genre: st.data.genre || null, bitrate: p?.data.bitrateKbps ? String(p.data.bitrateKbps) : null, contentType: p ? mimeOf[p.data.codec] : null, public: o.data.public ? 'yes' : 'no', hidden: !o.data.public, charset: 'UTF-8',
-        roles: isLimited(accessOf(st)) ? [{ name: 'gate', type: 'url', matchMethods: ['get', 'post'], options: { clientAdd: `http://127.0.0.1:${GATE_PORT}/gate/${st.id}`, clientRemove: `http://127.0.0.1:${GATE_PORT}/gate/${st.id}` } }] : [],
+        roles: gateRoles(st),
         // About five seconds of audio for a quick start. The server-wide size would mean a long delay at low bitrates.
         burstSize: p?.data.bitrateKbps ? Math.max(16384, p.data.bitrateKbps * 625) : null,
       }))
@@ -244,8 +253,16 @@ export function managedMounts(inst: Row, ctx: Ctx, stations: Row[]): { mounts: M
       }
     }
   }
-  return { mounts, relays, rates }
+  for (const o of ctx.edges.filter(o => o.edge_instance === inst.id && isActive({ ...o.st, expires_at: o.st.expires_at && new Date(o.st.expires_at) }))) {
+    const st = o.st as Row, p = o.profile_id ? ctx.profiles.get(o.profile_id) : null
+    mounts.push(Mount.parse({ managed: true, stationId: st.id, mountName: o.mount_name, streamName: st.name, streamDescription: st.data.description || null, streamUrl: st.data.website || null, genre: st.data.genre || null, public: 'no', hidden: !o.data.public, charset: 'UTF-8', roles: gateRoles(st), burstSize: p?.data.bitrateKbps ? Math.max(16384, p.data.bitrateKbps * 625) : null }))
+    relays.push({ localMount: o.mount_name, onDemand: false, upstreams: relayAddresses(o).map(uri => ({ type: 'normal' as const, uri, server: null, port: null, mount: null, username: null, password: null, bindAddress: null, relayShoutcastMetadata: true })) })
+  }
+  return { mounts, relays: relays.filter(r => r.upstreams.length), rates }
 }
+/** Lets our own servers through every limit of a station. */
+export const relayPass = (st: Row) => derive(`relay:${st.id}`).slice(0, 32)
+const gateRoles = (st: Row) => isLimited(accessOf(st)) ? [{ name: 'gate', type: 'url' as const, matchMethods: ['get', 'post'], options: { clientAdd: `http://127.0.0.1:${GATE_PORT}/gate/${st.id}`, clientRemove: `http://127.0.0.1:${GATE_PORT}/gate/${st.id}` } }] : []
 
 async function context(nodeId: string): Promise<{ ctx: Ctx; stations: Row[] }> {
   const instances = await q('select * from instances where node_id=$1 order by created_at, id', [nodeId])
@@ -256,7 +273,8 @@ async function context(nodeId: string): Promise<{ ctx: Ctx; stations: Row[] }> {
   const allOutputs = await q('select o.*, i.active, n.public_host from outputs o join instances i on i.id=o.instance_id join nodes n on n.id=i.node_id order by o.position')
   const profiles = new Map((await q('select * from encoder_profiles')).map(p => [p.id as string, p]))
   const [schedule, playlists] = await Promise.all([q('select * from programmes where station_id=any($1)', [ids]), q('select * from playlists where station_id=any($1) order by position, id', [ids])])
-  return { ctx: { schedule, playlists, instances, sources, outputs, profiles, allOutputs }, stations }
+  const campaigns = await q("select * from campaigns where status='running' and data->>'type'='broadcast' and (data->>'from')::timestamptz<=now()+interval '1 day' and (data->>'to')::timestamptz>now()")
+  return { ctx: { schedule, playlists, instances, sources, outputs, profiles, allOutputs, campaigns, edges: await edgeOutputs(nodeId) }, stations }
 }
 
 export const renderContext = (inst: Row, cert: boolean): RenderContext => ({
@@ -293,9 +311,13 @@ const htpasswd = (pw: string) => createHash('md5').update(pw).digest('hex')
 const fileRef = (m: Row) => ({ id: m.id as string, sha256: m.sha256 as string, ext: (m.name.match(/\.[a-z0-9]{2,5}$/i)?.[0] ?? '').toLowerCase() })
 
 /** Settings of monitoring that hold for every station unless it has its own. */
-export type MonitoringSettings = { rules: Partial<MonitorRules>; slaTargetPercent: number; probeSeconds: number; heartbeatUrl: string | null }
+/** During an attack fewer connections from one address are accepted on every station. */
+const guarded = (a: Access, shield: Shield | null): Access => shield && Date.parse(shield.until) > Date.now() ? { ...a, maxPerIp: Math.min(a.maxPerIp ?? Infinity, shield.maxPerIp) } : a
+export type Shield = { until: string; maxPerIp: number; by: string }
+export type MonitoringSettings = { shield: Shield | null; rules: Partial<MonitorRules>; slaTargetPercent: number; probeSeconds: number; heartbeatUrl: string | null }
 export async function monitoringSettings(): Promise<MonitoringSettings> {
-  return { rules: {}, slaTargetPercent: 99.9, probeSeconds: 60, heartbeatUrl: null, ...(await one("select value from settings where key='monitoring'"))?.value }
+  const s = Object.fromEntries((await q("select key, value from settings where key in ('monitoring','shield')")).map(r => [r.key, r.value]))
+  return { rules: {}, slaTargetPercent: 99.9, probeSeconds: 60, heartbeatUrl: null, ...s.monitoring, shield: s.shield ?? null }
 }
 export const stationRules = (general: MonitoringSettings, st: Row): MonitorRules => mergeRules(general.rules, Object.fromEntries(Object.entries(st.monitoring?.rules ?? {}).filter(([k]) => !SERVER_PROBLEMS.includes(k as never))) as Partial<MonitorRules>)
 export async function archiveStorage(): Promise<ArchiveStorage | null> {
@@ -318,10 +340,11 @@ async function probes(nodeId: string): Promise<ProbeTarget[]> {
 export async function desiredState(nodeId: string): Promise<DesiredState> {
   const node = (await one('select * from nodes where id=$1', [nodeId]))!
   const { ctx, stations } = await context(nodeId)
-  const media = await q('select * from media_files where station_id = any($1)', [stations.map(s => s.id)])
+  const media = await q('select * from media_files where station_id = any($1) or (station_id is null and kind=\'spot\')', [stations.map(s => s.id)])
   const general = await monitoringSettings()
-  const out: DesiredState = { gates: Object.fromEntries(stations.map(st => [st, accessOf(st)] as const).filter(([, a]) => isLimited(a)).map(([st, a]) => [st.id, { countryMode: a.countryMode, countries: a.countries, allowNetworks: a.allowNetworks, denyNetworks: a.denyNetworks, tokenSecret: a.tokenRequired ? tokenSecret(st) : null, maxPerIp: a.maxPerIp }])), geo: geoSha(),
-    probes: await probes(nodeId), probeSeconds: general.probeSeconds, storage: await archiveStorage(), revision: node.desired_revision, maintenance: node.maintenance, instances: [], stations: [], webFiles: (await q('select * from media_files where station_id is null')).map(fileRef) }
+  const out: DesiredState = { gates: Object.fromEntries([...stations, ...ctx.edges.map(o => o.st as Row)].map(st => [st, guarded(accessOf(st), general.shield)] as const).filter(([, a]) => isLimited(a)).map(([st, a]) => [st.id, { countryMode: a.countryMode, countries: a.countries, allowNetworks: a.allowNetworks, denyNetworks: a.denyNetworks, relayPass: relayPass(st), tokenSecret: a.tokenRequired ? tokenSecret(st) : null, maxPerIp: a.maxPerIp }])), geo: geoSha(),
+    probes: await probes(nodeId), probeSeconds: general.probeSeconds, storage: await archiveStorage(), revision: node.desired_revision, maintenance: node.maintenance, instances: [], stations: [], spare: [], webFiles: (await q('select * from media_files where station_id is null')).map(fileRef) }
+  out.spare = await Promise.all((await q("select id from stations where network->>'standbyNodeId'=$1 and node_id<>$1::uuid and active", [nodeId])).map(async s => ({ id: s.id as string, media: (await q("select * from media_files where station_id=$1 and kind='music'", [s.id])).map(fileRef) })))
   for (const inst of ctx.instances) {
     const active = inst.active as IcecastConfig
     const files: Record<string, string> = { 'icecast.xml': await render(inst, active) }
@@ -342,12 +365,13 @@ export async function desiredState(nodeId: string): Promise<DesiredState> {
       const p = o.profile_id ? ctx.profiles.get(o.profile_id)?.data : null
       publicMounts[o.mount_name] = o.data.type === 'hls' ? { stationId: o.station_id, codec: 'aac', bitrate: Math.max(...(o.data.hls?.bitratesKbps ?? [128])) } : { stationId: o.station_id, codec: p?.codec ?? null, bitrate: p?.bitrateKbps ?? null }
     }
+    for (const o of ctx.edges.filter(o => o.edge_instance === inst.id)) { const p = o.profile_id ? ctx.profiles.get(o.profile_id)?.data : null; publicMounts[o.mount_name] = { stationId: o.station_id, codec: p?.codec ?? null, bitrate: p?.bitrateKbps ?? null } }
     out.instances.push({ id: inst.id, name: inst.name, engine: inst.engine, port: portOf(inst), adminUser: active.authentication.adminUser, adminPassword: active.authentication.adminPassword ?? '', files, publicMounts })
   }
   for (const st of stations) {
     if (!isActive(st) || !ctx.instances.length) continue
     const sources = ctx.sources.filter(s => s.station_id === st.id && s.enabled)
-    const files = media.filter(m => m.station_id === st.id && m.kind === 'music').map(fileRef)
+    const files = [...media.filter(m => m.station_id === st.id && m.kind === 'music'), ...(sources.some(s => s.data.kind === 'autodj') ? spotsOf(campaignsOf(st, ctx), media) : [])].map(fileRef)
     const main = ctx.outputs.find(o => o.station_id === st.id && o.enabled && o.data.type === 'icecast' && ctx.instances.some(i => i.id === o.instance_id)), profile = main?.profile_id ? ctx.profiles.get(main.profile_id)?.data : null
     const at = main && { instanceId: main.instance_id as string, port: portOf(ctx.instances.find(i => i.id === main.instance_id)!), mountName: main.mount_name as string }
     const rec = { ...recordingDefaults, ...st.recording }, encode = rec.mode === 'encode' && rec.profileId ? ctx.profiles.get(rec.profileId)?.data ?? null : null

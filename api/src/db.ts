@@ -157,6 +157,35 @@ create table artworks (key text primary key, url text, checked_at timestamptz no
 create table reports (id uuid primary key default gen_random_uuid(), name text not null, owner_id uuid references users on delete cascade, station_ids uuid[] not null default '{}', enabled boolean not null default true, data jsonb not null, last_run_at timestamptz, created_at timestamptz not null default now());
 create table report_runs (id uuid primary key default gen_random_uuid(), report_id uuid not null references reports on delete cascade, from_at timestamptz not null, to_at timestamptz not null, status text not null default 'running', format text not null, size_bytes bigint, error text, sent_to text[] not null default '{}', created_at timestamptz not null default now());
 `,
+  // More servers, customers, advertising, approvals and sign-in without a password.
+  `
+alter table stations add column network jsonb not null default '{}';
+alter table nodes add column data jsonb not null default '{}';
+alter table customers add column parent_id uuid references customers on delete set null;
+alter table sessions add column impersonated_by text;
+alter table incidents add column public_text jsonb, add column postmortem text;
+create table plans (id uuid primary key default gen_random_uuid(), name text not null, active boolean not null default true, version integer not null default 1, data jsonb not null, created_at timestamptz not null default now());
+create table subscriptions (id uuid primary key default gen_random_uuid(), customer_id uuid not null unique references customers on delete cascade, plan_id uuid not null references plans on delete restrict, starts_on date not null default current_date, ends_on date, data jsonb not null default '{}');
+create table invoices (id uuid primary key default gen_random_uuid(), number text unique, customer_id uuid not null references customers on delete restrict, status text not null default 'draft', month date, issued_on date, due_on date, paid_on date, currency text not null default 'CZK', total numeric(14,2) not null default 0, data jsonb not null, created_at timestamptz not null default now());
+create unique index on invoices (customer_id, month) where month is not null and status<>'cancelled';
+create table transcribed (day date not null, station_id uuid not null references stations on delete cascade, seconds double precision not null, primary key (day, station_id));
+create table storage_daily (day date not null, station_id uuid not null references stations on delete cascade, archive_bytes bigint not null, media_bytes bigint not null, primary key (day, station_id));
+create table campaigns (id uuid primary key default gen_random_uuid(), name text not null, advertiser text not null default '', status text not null default 'draft', data jsonb not null, created_at timestamptz not null default now());
+create table impressions (id bigserial primary key, campaign_id uuid not null references campaigns on delete cascade, station_id uuid references stations on delete set null, spot_id uuid, kind text not null, time timestamptz not null default now(), listeners integer not null default 1, completed_at timestamptz, visitor text, country text, platform text);
+create index on impressions (campaign_id, time);
+create index on impressions (station_id, time);
+create table tickets (id uuid primary key default gen_random_uuid(), number bigint generated always as identity, customer_id uuid references customers on delete cascade, station_id uuid references stations on delete set null, incident_id uuid references incidents on delete set null, kind text not null default 'question', subject text not null, status text not null default 'open', priority text not null default 'normal', created_by text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now(), closed_at timestamptz, data jsonb not null default '{}');
+create table ticket_messages (id bigserial primary key, ticket_id uuid not null references tickets on delete cascade, username text not null, staff boolean not null, internal boolean not null default false, text text not null, files jsonb not null default '[]', created_at timestamptz not null default now());
+create table automations (id uuid primary key default gen_random_uuid(), name text not null, enabled boolean not null default true, data jsonb not null, created_at timestamptz not null default now(), last_run_at timestamptz);
+create table automation_runs (id bigserial primary key, automation_id uuid not null references automations on delete cascade, time timestamptz not null default now(), event text not null, station_id uuid references stations on delete set null, status text not null, detail jsonb not null default '{}');
+create index on automation_runs (automation_id, id desc);
+create table approvals (id uuid primary key default gen_random_uuid(), action jsonb not null, station_id uuid references stations on delete cascade, reason text not null default '', requested_by text not null, status text not null default 'waiting', created_at timestamptz not null default now(), expires_at timestamptz not null, decided_by text, decided_at timestamptz, result text, needed integer not null default 1, approved_by text[] not null default '{}');
+create table passkeys (id text primary key, user_id uuid not null references users on delete cascade, public_key bytea not null, counter bigint not null default 0, transports text[] not null default '{}', name text not null, created_at timestamptz not null default now(), last_used_at timestamptz);
+create table experience (id bigserial primary key, station_id uuid not null references stations on delete cascade, time timestamptz not null default now(), start_ms integer, stalls integer not null, stalled_ms integer not null, seconds integer not null, failed boolean not null, codec text, country text);
+create index on experience (station_id, time);
+create table quality_daily (station_id uuid not null references stations on delete cascade, day date not null, score integer, parts jsonb not null, primary key (station_id, day));
+create table identities (provider text not null, subject text not null, user_id uuid not null references users on delete cascade, created_at timestamptz not null default now(), primary key (provider, subject));
+`,
 ]
 
 export async function migrate(): Promise<void> {

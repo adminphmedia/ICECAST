@@ -304,6 +304,10 @@ POST /stations/{id}/sources/{sourceId}/release → 204    znovu povolí zdroj od
 Odstavený zdroj má `status.lastError = 'too_many_outages'`. `Station` má navíc `fallbackTitle` (text, když chybí název skladby). `GET /stations` vrací `live` u všech stanic.
 **Úprava zpracování nebo výstupů krátce odpojí posluchače** (přehrávače se připojí znovu). UI to má říct před uložením. Přepnutí zdroje nikoho neodpojí.
 
+**Doplněno v etapách 2 a 3:** `Source.kind` má navíc `autodj`; zdroj má `demux` (rozdělit vícekanálový vstup), `matchLufs` (−30 až −8 nebo `null`, dorovnání hlasitosti proti ostatním zdrojům), `autodj {crossfadeSeconds, artistMinutes, titleMinutes}|null` a `dj` (vstup pro moderátory).
+`Output.hls = {segmentSeconds 1–10, windowMinutes 0,5–240, bitratesKbps[] 1–6 hodnot}|null`.
+`Processing` má `removeDc`, `balanceDb` (−12 až 12), `agc {enabled,targetLufs,maxGainDb,speed: slow|medium|fast}`, `multiband {enabled,bands[{frequency,thresholdDb,ratio,attackMs,releaseMs,gainDb}] nejvýš 6}`, `stereoTool {enabled,preset}|null` (potřebuje vlastní licenci a program).
+
 Nouzová hudba běží i bez API. Zdroj `kind: 'station'` přebírá výstup jiné stanice. `status: 'backup'` = hraje jiný než nejvyšší dostupný zdroj.
 
 ## 9b. Uživatelé, zákazníci, provoz (admin)
@@ -505,16 +509,94 @@ POST /reports/{id}/run {send:'none'|'me'|'all',from?,to?} · GET /reports/{id}/r
 Report: `{id,name,stationIds[] (prázdné = všechny, které smí vidět),enabled,blocks[],format,period:'yesterday'|'last7days'|'lastWeek'|'lastMonth'|'thisMonth',schedule:'daily'|'weekly'|'monthly'|null,at,recipients[],language,compare,lastRunAt}`. Bloky: summary, trend, heatmap, devices, apps, countries, programmes, tracks, artists, rotation, impact, incidents, availability, osa, intergram. Uživatel stanice smí posílat jen na svou adresu.
 Podíly `share` a změny v `impact` jsou 0–1. Závazný formulář OSA a INTERGRAM server nezná, soubor má běžné údaje.
 
-## 17. Obchod [E4] a inteligence [E5]
-```
-GET|POST /plans · GET /customers/{id}/subscription (S) · GET /customers/{id}/usage?month= (S) → {items:{metric,used,limit,unit}[]} · GET /invoices (S) · GET /invoices/{id}/pdf
-GET|POST /campaigns {name,advertiser,from,to,spots[],stationIds[],hours,weekdays,type:'pre-roll'|'mid-roll'} · GET /campaigns/{id}/report → {impressions,completed,proofOfPlay[]}
-GET|POST /tickets (S) · GET /costs?month= → {stations:{stationId,cost,revenue,margin}[],nodes:{nodeId,cost}[]}
-GET|POST /balancer/groups {name,instanceIds[],strategy:'least-load'|'geo',healthy}
-GET /stations/{id}/transcripts?q=&from&to (S) → {time,text,speaker,kind:'speech'|'music'}[] · POST /intelligence/ask {question} → {answer, sources:{type,id,time}[]}
-GET /signal-dna/{stationId} → {points:{name,match,delayMs,checkedAt}[]} · GET /digital-twin → {nodes:{id,type,label,state}[],edges:{from,to}[]} · POST /digital-twin/simulate {offline:[id]} → {affected:{stationId,hasBackup}[]}
-GET|POST /observatory/streams {name,url} → + {online,codec,bitrateKbps,uptime30d,lastChangeAt}
-```
+## 17. Etapa 4: servery, obchod, reklama, automatizace, přihlášení, provoz [E4, hotovo]
+Přesné tvary těl jsou v `api/src/routes/{network,business,ads,automation,security,operations}.ts`. (S) = vidí i zákazník nebo stanice, jen svoje.
+
+### Servery a převzetí
+| Cesta | Tvar |
+|---|---|
+| `GET\|PUT /stations/:id/network` | zápis `{edgeInstanceIds[], standbyNodeId, autoFailover, afterSeconds (20–3600)}`; čtení navíc `nodeId, edges[{instanceId,untilAt,nodeId,name}], outputs[{outputId,name,mountName,servers[{nodeId,instanceId,name,role,state,listeners,load,distanceKm,preferred}]}], listenPath, notCovered[]` |
+| `POST /stations/:id/move` | `{nodeId, keepMinutes, confirm:true}`; **krátce přeruší poslech** |
+| `GET\|PUT /nodes/:id/distribution` | `{countries[], latitude, longitude, maxListeners, monthlyCost, trafficCostPerTb}` |
+| `POST\|DELETE /nodes/:id/drain` | `{minutes}` → stav uzlu, `drain`, `stationsWithoutOtherServer[]`; DELETE ukončí údržbu |
+| `POST /nodes/:id/trace` | `{host}` → `[{hop,host,lossPercent,averageMs,worstMs}]`, trvá až 40 s |
+| `GET /balancer` | `{nodes[], stations[]}` |
+| `/listen/:slug[/mount]` (mimo `/api`) | přesměruje na nejlepší server, adresa pro posluchače |
+
+`state`: ok, maintenance, full, failing, offline. Stanice po převzetí zůstává na záložním serveru, zpět se vrací ručně. `POST /stations` bez `nodeId` vybere server s nejvíc místem. `POST /nodes` vrací `enrollCommand` jako celý příkaz ke zkopírování.
+
+### Tarify, faktury, náklady
+Metriky: `stations, mounts, listenersPeak, listeningHours, trafficGb, storageGb, archiveDays, transcriptMinutes`.
+
+| Cesta | Tvar |
+|---|---|
+| `GET\|POST /plans`, `PUT\|DELETE /plans/:id` | `{name, active, description, currency, basePrice, vatRate, items[{metric,price,included}], limits{metric:n}, includes[], autoIssue, selfService, slaPercent}` |
+| `POST /plans/calculate` (S) | `{planId, usage{metric:n}, basePrice?, prices?, discountPercent?}` → `{lines[], net, vat, total, currency}` |
+| `GET\|PUT\|DELETE /customers/:id/subscription` (S čte) | `{planId, startsOn, endsOn, basePrice, prices, limits, discountPercent}` |
+| `GET /customers/:id/usage?month=` (S) | `{month, from, to, items[{metric,used,limit,unit,percent}]}` |
+| `GET /customers/:id/children` (S) | podřízení zákazníci partnera; zákazník má nově `parentId` |
+| `GET /customers/ares/:ico` | údaje firmy z ARES |
+| `GET /invoices` (S), `POST /invoices` | filtr `customerId, status, month`; zápis `{month, customerId?}` → `{items[], skipped[]}` |
+| `PUT\|DELETE /invoices/:id`, `POST …/issue {send}`, `POST …/paid {paidOn\|null}` | upravit jde jen koncept; DELETE koncept smaže, vystavenou stornuje |
+| `GET /invoices/:id/pdf`, `/isdoc`, `/invoices/export.csv` | soubory |
+| `GET\|PUT /billing/supplier`, `/billing/accounting`, `POST /billing/accounting/send` | dodavatel, účetní program |
+| `GET /costs?month=`, `PUT /costs/settings` | náklady, výnosy, marže stanic, zákazníků a serverů, doporučení |
+
+Stavy faktury: draft, issued, overdue, paid, cancelled.
+
+### Značka a požadavky
+`GET|PUT /customers/:id/brand {productName,color,domain,supportEmail}`, `POST …/brand/logo` (multipart), `GET /brand` (přihlášený), `GET /public/brand?host=` (přihlašovací stránka).
+`GET|POST /tickets` (S) `{kind: question|fault|change|order, subject, text, priority, stationId, incidentId, order{planId}}`, `GET|PUT /tickets/:id {status,priority}`, `POST …/messages {text,internal}`, `POST …/files` (multipart), `GET …/files/:fileId`, `POST …/decide {approve,text}` (objednávka). Stav: open, waiting, solved, closed.
+
+### Reklama
+`GET|POST /spots` (multipart, `?advertiser=`), `PUT|DELETE /spots/:id {status: waiting|approved|rejected, advertiser, gainDb}`, `GET /spots/:id/audio`.
+`GET|POST /campaigns`, `GET|PUT|DELETE /campaigns/:id`: `{name, advertiser, type: preroll|broadcast, stationIds[] (prázdné = všechny), from, to, weekdays[], hours{from,to}|null, spotIds[], vastUrl, targetImpressions, maxPerListenerPerDay, countries[], platforms[], priority 1–10, price{model: cpm|fixed, amount}, partners[{name,percent}], everyMinutes, clickUrl}`; `POST /campaigns/:id/start|pause`, `POST /campaigns/estimate` (stejné tělo), `GET …/report`, `GET …/proof` (stránkované), `GET …/export?format=pdf|xlsx|csv`, `POST /campaigns/vast-test {url}`, `GET /ads/revenue`.
+Kampaň `broadcast` funguje na stanicích s AutoDJ. Mid-roll pro jednotlivé posluchače není.
+
+### Automatizace, schvalování, AI
+`GET /automations/options` → `{events[], conditions[{field,ops}], problems[], severities[], actions[{type,permission,affectsBroadcast,fields}]}`; UI z toho skládá formulář.
+`GET|POST /automations`, `PUT|DELETE /automations/:id`: `{name, enabled, event, threshold, at, conditions[{field,op,value[]}], forSeconds, actions[{type,…}] (hodnota "{event}" = stanice/server/incident z události), limit{count,perMinutes}, mode: suggest|run}`; `POST /automations/dry-run {rule,days}`, `GET /automations/:id/runs`.
+`GET /approvals?status=`, `POST /approvals/:id/approve|reject`: `{action, affectsBroadcast, reason, requestedBy, status: waiting|done|failed|rejected|expired, expiresAt, needed, approvedBy[]}`.
+`POST /emergency-announcements {stationIds?, fileId (ze společných souborů), repeat, reason}`: čeká na druhého člověka.
+`GET|PUT /mcp/settings {enabled, actions[{type,stationIds|null,confirm}]}`, `GET /mcp/tools`, `GET /mcp/history`. Agent se připojuje na `/mcp` s API klíčem.
+
+### Přihlášení a bezpečnost
+| Cesta | Tvar |
+|---|---|
+| `GET /auth/methods` (bez přihlášení) | `{password, passkey, oidc:{name}\|null}` |
+| `POST /auth/passkey/options`, `POST /auth/passkey/login {challengeId,response}` (bez přihlášení) | `options` patří do `PublicKeyCredential.parseRequestOptionsFromJSON`, `response` je `credential.toJSON()`; odpověď jako běžné přihlášení |
+| `GET /auth/passkeys`, `POST …/options`, `POST /auth/passkeys {challengeId,name,response}`, `DELETE …/:id` | správa vlastních klíčů, `parseCreationOptionsFromJSON` |
+| `GET /auth/oidc/start?returnTo=` (navigace prohlížeče) | vrátí se na `returnTo#code=…` nebo `#error=…`; `POST /auth/oidc/exchange {code}` → běžné přihlášení. Chyby: denied, unknown_user, token, nonce, failed |
+| `GET\|PUT /system/oidc` | `{enabled,name,issuer,clientId,clientSecret?,scopes,createUsers,defaultRole}`, čtení navíc `clientSecretSet, redirectUri` |
+| `GET /auth/sessions[?all=1]`, `DELETE /auth/sessions/:id` | přihlášená zařízení |
+| `POST /users/:id/impersonate` | nový token na hodinu; `/auth/me` má `impersonatedBy`, UI ukáže pruh s tlačítkem Ukončit (odhlášení) |
+| `GET /security/check` | `{items[{id,severity: critical\|warning\|info\|ok,detail,link}]}` |
+| `GET\|POST\|DELETE /security/shield` | `{minutes,maxPerIp}`, čtení `{active,until,maxPerIp,by}` |
+| `POST /privacy/search {ip?,email?,username?}`, `POST /privacy/erase {who,confirm:true}`, `GET /privacy/overview` | osobní údaje |
+
+Kódy kontroly: admin_two_factor, two_factor_required, https, single_admin, admin_addresses, unused_accounts, keys_without_end, keys_unused, icecast_password, failed_logins, backup, backup_copy, backup_tested, mail, certificates, servers_online.
+
+### Provoz
+| Cesta | Tvar |
+|---|---|
+| `GET\|PUT /system/status-page` | `{enabled,title,description,stationIds[],showMaintenance,days}`; veřejně `/status` a `GET /public/status` |
+| `PUT /incidents/:id/public-text {text:{cs,en}\|null}` | text na stránku stavu |
+| `GET\|PUT /incidents/:id/postmortem` | `{text, draft}` (Markdown) |
+| `POST /incidents/:id/split {problemId}` | `problems[]` mají nově `id` |
+| `GET /stations/:id/quality/history`, `GET /quality/ranking`, `GET\|PUT /quality/weights` | váhy `{availability,audio,source,metadata,archive}` |
+| `GET /sla?from&to&format=json\|csv` | `{items[{stationId,name,score,targetPercent,percent,met,downSeconds,outages,mttrSeconds,mtbfSeconds}]}` |
+| `GET /stations/:id/experience` | `{total,days[],byCodec[],byCountry[]}`, každý `{plays,failedStarts,startMedianMs,start95Ms,stallsPerHour,bufferingPercent}`; jen náš přehrávač |
+| `GET /capacity` | `{nodes[{cpuPercent95,memoryPercent,netOutPeakBps,diskPercent,diskGrowthPercentPerDay,diskFullAt,bandwidthFullAt,roomForStations,…}], recommendedNodeId}`; předpověď je `null`, dokud se neměří dva dny |
+| `GET /system/host` | `{available,stale,disks[{name,model,healthy,celsius,wearPercent}],containers[{name,state,health,restarts}]}`; teploty jsou i v `host.temperatures` uzlu |
+| `GET /logs/search?search=&nodeId=&source=` | `{items[{node,source,id,time,text}], notReached[]}` |
+| `GET\|PUT /backups/remote`, `POST /backups/remote/copy` | `{type: none\|s3\|folder, endpoint, region, bucket, prefix, accessKey, secretKey?, keep}`, čtení navíc `last` |
+| `GET\|POST /backups/test` | zkouška obnovy `{at,ok,error,seconds,rows}` nebo `null` |
+| `POST /bulk` | `{requests[{method,path,body}], stopOnError}` → `{items[{status,body}],failed,notRun}`, nejvýš 200, stejná práva jako jednotlivě |
+| `POST /import/preview {url}` | `{kind: icecast\|azuracast, stations[], notCarriedOver[]}`; založení pak UI pošle přes `/stations` nebo `/bulk` |
+| `GET /metrics` | Prometheus |
+
+### Etapa 5 (připravuje se)
+Přepisy a hledání v mluveném slově, Signal DNA, Digital Twin, Observatory, webové studio, DAB+.
 
 ## 18. Doplňky podle AzuraCastu
 Hotové části jsou v 15c a 16. Zbývá: passkey, přihlášení za jiného uživatele, webové studio, voice tracking.

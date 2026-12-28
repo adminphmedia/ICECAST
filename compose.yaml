@@ -29,7 +29,7 @@ services:
       ORCA_SFTP_PORT: ${ORCA_SFTP_PORT:-2022}
       ORCA_SFTP_BIND: ${ORCA_SFTP_BIND:-127.0.0.1}
     extra_hosts: ["host.docker.internal:host-gateway"]
-    volumes: [api:/data, ./state:/state:ro]
+    volumes: [api:/data, ./state:/state:ro, "${ORCA_BACKUP_COPY_DIR:-./backup-copy}:/backup-copy"]
     # Only for this machine; the outside world goes through the web server.
     # Uploading music over SFTP is opened by ORCA_SFTP_BIND=0.0.0.0 in the file .env.
     ports: ["127.0.0.1:8080:8080", "${ORCA_SFTP_BIND:-127.0.0.1}:${ORCA_SFTP_PORT:-2022}:2022"]

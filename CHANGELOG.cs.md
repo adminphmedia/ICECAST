@@ -1,5 +1,14 @@
 # Co je nového
 
+## 0.4.0
+- **Více serverů:** jedna adresa pro posluchače vybere funkční server, záložní server převezme stanici po výpadku, server jde před údržbou vyprázdnit.
+- **Zákazníci a fakturace:** tarify podle spotřeby, koncepty a faktury (PDF s QR platbou, ISDOC), partneři s vlastní značkou, požadavky, náklady a marže.
+- **Reklama:** spoty před poslechem i ve vysílání, VAST, důkaz o odvysílání.
+- **Automatizace:** pravidla s návrhem nebo zásahem, zkouška nanečisto, schvalování, naléhavá hlášení dvou lidí, přístup pro AI agenty (MCP) standardně jen ke čtení.
+- **Přihlášení:** přístupové klíče, firemní účet přes OpenID Connect, seznam zařízení, kontrola zabezpečení, osobní údaje.
+- **Provoz:** veřejná stránka stavu, SLA, kapacita, zkouška obnovy záloh a jejich kopie jinam, Prometheus, import z Icecastu a AzuraCastu.
+- **Další servery** se instalují příkazem `./install-node.sh` a dostanou vlastní certifikát.
+
 ## 0.3.0
 - **Odbavovací programy:** ORCA RadioAir se připojí jedním kódem a posílá skladby, obaly, pořady, DAB+ texty, program i log; ostatní programy použijí jednu adresu.
 - **AutoDJ:** knihovna hudby, playlisty, fronta, hlášení do vysílání a nahrávání přes SFTP. Hraje i bez administrace.

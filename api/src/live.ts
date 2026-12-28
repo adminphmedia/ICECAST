@@ -13,7 +13,7 @@ export type InstanceReport = {
   bandwidthOutBps: number; bandwidthInBps: number; mounts: MountStat[]
 }
 export type Service = { name: string; kind: 'icecast' | 'engine' | 'recorder' | 'agent'; status: 'running' | 'stopped' | 'failed' | 'starting'; since: string | null; restarts: number; cpuPercent: number | null; memoryBytes: number | null; openFiles: number | null; connections: number | null; id: string | null }
-export type HostStat = { cpuPercent: number; loadAverage: number; memoryUsedBytes: number; memoryTotalBytes: number; diskUsedBytes: number; diskTotalBytes: number; netOutBps: number; netInBps: number; netErrors: number; openFiles: number; connections: number }
+export type HostStat = { cpuPercent: number; loadAverage: number; memoryUsedBytes: number; memoryTotalBytes: number; diskUsedBytes: number; diskTotalBytes: number; netOutBps: number; netInBps: number; netErrors: number; openFiles: number; connections: number; temperatures?: { name: string; celsius: number }[] }
 export type StationReport = { id: string; running: boolean; sources: Record<string, { up: boolean; held: boolean; since: string | null; lastError: string | null }>; outputs: Record<string, { source: string; up: boolean }>; recorders: { point: 'input' | 'output'; running: boolean; lastSegmentAt: string | null }[]
   dj?: { now: DjItem | null; next: DjItem[] } }
 export type DjItem = { id: string; trackId: string; playlistId: string | null; artist: string | null; title: string; seconds: number; playAt: number; music: boolean; by: string | null }
@@ -30,6 +30,11 @@ export const nodeReport = (id: string) => nodeOnline(id) ? live.get(id)! : null
 export function instanceReport(id: string): InstanceReport | null {
   for (const [n, r] of live) if (nodeOnline(n)) { const i = r.instances.find(i => i.id === id); if (i) return i }
   return null
+}
+/** The same mount on all servers of a station: its own and the ones that only distribute it. */
+export const listenersOf = (st: Row, outputs: Row[]): number => {
+  const more = ((st.network?.edges ?? []) as { instanceId: string }[]).map(e => e.instanceId)
+  return outputs.reduce((n, o) => n + [o.instance_id, ...more].reduce((k, i) => k + (i ? instanceReport(i)?.mounts.find(m => m.mountName === o.mount_name)?.listeners ?? 0 : 0), 0), 0)
 }
 export function stationReport(nodeId: string, id: string): StationReport | null {
   return nodeReport(nodeId)?.stations.find(s => s.id === id) ?? null
@@ -76,7 +81,7 @@ export async function addEvent(e: { type: string; time?: Date; stationId?: strin
     [e.time ?? null, e.type, e.stationId ?? null, e.instanceId ?? null, e.nodeId ?? null, e.mountName ?? null, JSON.stringify(e.detail ?? {})])
   bus.emit('activity', toActivity(r!))
 }
-export const toActivity = (r: Row) => ({ id: String(r.id), time: r.time, stationId: r.station_id, instanceId: r.instance_id, type: r.type, mountName: r.mount_name, detail: r.detail })
+export const toActivity = (r: Row) => ({ id: String(r.id), time: r.time, stationId: r.station_id, instanceId: r.instance_id, nodeId: r.node_id, type: r.type, mountName: r.mount_name, detail: r.detail })
 
 /** Queue a command for the agent. The agent holds an open request, so it usually starts within milliseconds. */
 export async function command(nodeId: string, kind: string, args: object): Promise<string> {

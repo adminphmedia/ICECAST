@@ -10,7 +10,7 @@ audience: admin
 ## Přidání serveru
 1. V **Icecast servery** klikni na **Přidat uzel** a zadej název a místo.
 2. Zobrazí se příkaz s jednorázovým kódem, který platí hodinu.
-3. Na novém serveru s Dockerem stáhni repozitář a příkaz v něm spusť.
+3. Na novém serveru s Dockerem stáhni repozitář a příkaz v něm spusť. Vyplň i veřejné jméno serveru, dostane tak vlastní certifikát.
 4. Uzel se do minuty ukáže jako *Online*.
 
 Nový uzel se připojuje ven k administraci, takže nepotřebuje otevřený port pro správu. Pro posluchače otevři port jeho Icecastu.

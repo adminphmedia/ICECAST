@@ -56,7 +56,7 @@ export default async function (app: App) {
     const n = await one("insert into nodes(name,location,public_host,enroll_hash,enroll_expires_at) values ($1,$2,$3,$4,now()+interval '1 hour') returning *", [req.body.name, req.body.location, req.body.publicHost, sha256(code)])
     await audit(req, 'node-create', req.body.name)
     rep.code(201)
-    return { node: await nodeStatus(n!), enrollCommand: `ORCA_API_URL='${env.publicUrl}' ORCA_ENROLL_CODE='${code}' docker compose -f compose.node.yaml up -d --build` }
+    return { node: await nodeStatus(n!), enrollCommand: `./install-node.sh '${env.publicUrl}' '${code}' '${/^[A-Za-z0-9.-]+$/.test(req.body.publicHost ?? '') ? req.body.publicHost : ''}'` }
   })
   app.put('/nodes/:id', { config: { perm: 'system:write' }, schema: { params: Id, body: z.object({ name: z.string().min(1).max(100), location: z.string().max(200), publicHost: z.string().max(253).nullable(), maxBandwidthBps: z.number().int().positive().nullable(), maintenance: z.boolean() }).partial() } }, async req => {
     const b = req.body, has = (k: string) => k in b

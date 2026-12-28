@@ -1,0 +1,30 @@
+{
+	admin off
+}
+{$SITE} {
+	# Further Icecast instances: /_8010/mount
+	@instance path_regexp inst ^/_(80[0-7][0-9])(/.*)$
+	handle @instance {
+		rewrite * {re.inst.2}
+		@admin path /admin*
+		respond @admin 404
+		reverse_proxy 127.0.0.1:{re.inst.1} {
+			flush_interval -1
+			transport http {
+				keepalive off
+			}
+		}
+	}
+	handle /admin* {
+		respond 404
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8000 {
+			flush_interval -1
+			# Icecast keeps the address of the first listener for a whole connection, so every listener gets a new one.
+			transport http {
+				keepalive off
+			}
+		}
+	}
+}

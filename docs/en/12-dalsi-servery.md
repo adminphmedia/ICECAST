@@ -10,7 +10,7 @@ A **node** is one server. It runs an agent that takes settings from the administ
 ## Adding a server
 1. In **Icecast servers** click **Add node** and enter a name and location.
 2. You get a command with a one-time code, valid for one hour.
-3. On the new server with Docker, download the repository and run the command in it.
+3. On the new server with Docker, download the repository and run the command in it. Fill in the public name of the server too, so that it gets its own certificate.
 4. The node shows *Online* within a minute.
 
 The new node connects out to the administration, so it needs no open port for management. Open the port of its Icecast for listeners.

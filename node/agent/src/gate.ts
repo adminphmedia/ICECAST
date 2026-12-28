@@ -26,6 +26,8 @@ const LOCAL = ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '
 /** null = welcome, otherwise the reason of the refusal. */
 export function check(r: Rules[string], ip: string, query: URLSearchParams, sameIp: number, country: string | null, now = Date.now()): string | null {
   if (inNet(ip, '127.0.0.0/8') || ip === '::1') return null
+  // Our other servers take the station over from here.
+  if (r.relayPass && query.get('relay') === r.relayPass) return null
   if (r.denyNetworks.some(n => inNet(ip, n))) return 'network'
   const friend = r.allowNetworks.some(n => inNet(ip, n))
   if (!friend && r.countryMode !== 'off' && !LOCAL.some(n => inNet(ip, n))) {

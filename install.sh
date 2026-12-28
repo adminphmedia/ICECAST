@@ -21,6 +21,7 @@ fi
 D="$(get ORCA_DOMAIN)"
 if [ -n "$D" ]; then set_ SITE "$D"; set_ PUBLIC_URL "https://$D"; else set_ SITE "http://localhost:8081"; set_ PUBLIC_URL "http://localhost:8081"; fi
 
+sh deploy/prepare.sh
 echo "Building, the first time takes several minutes..."
 docker compose --profile web build --quiet
 docker compose --profile web up -d --remove-orphans

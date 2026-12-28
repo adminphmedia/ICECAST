@@ -30,8 +30,4 @@ docker compose exec -T db pg_dump -U orca orca | gzip > orca-database.sql.gz
 ```
 
 ## Updates
-```
-git pull
-./install.sh
-```
-Rebuilding the broadcasting container disconnects listeners and encoders for several seconds up to tens of seconds. Do it outside peak hours. When only the administration changes, `docker compose up -d --build api` is enough and the broadcast is not interrupted.
+See the chapter **Updates**. Running `./update.sh` is enough.

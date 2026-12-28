@@ -1,6 +1,6 @@
 import { type App, z, Id, Paging, page } from '../http.ts'
 import { q, one, tx, type Row } from '../db.ts'
-import { audit, createSession, forgetSettings, PERMISSIONS, settings, userActor, type Actor } from '../auth.ts'
+import { audit, createSession, customerScope, customersOf, forgetSettings, PERMISSIONS, settings, userActor, type Actor } from '../auth.ts'
 import { checkTotp, decrypt, encrypt, hashPassword, newToken, newTotpSecret, randomPassword, safeEqual, sha256, verifyPassword } from '../crypto.ts'
 import { ApiError, conflict, forbidden, invalid, notFound } from '../errors.ts'
 import { env } from '../env.ts'
@@ -10,12 +10,12 @@ import { addEvent } from '../live.ts'
 const Password = z.string().min(10).max(200)
 const Username = z.string().trim().min(2).max(60).regex(/^[\p{L}\p{N}._@-]+$/u)
 
-async function me(a: Actor) {
+export async function me(a: Actor) {
   const u = a.row
   const ids = a.stationIds ? [...a.stationIds] : []
   return {
     id: a.id, username: a.username, role: a.role, permissions: [...a.permissions], totpEnabled: !!u.totp_enabled, customerId: u.customer_id ?? null,
-    stations: ids.length ? await q('select id,name from stations where id=any($1) order by name', [ids]) : [], language: u.language ?? 'cs', theme: u.theme ?? 'system', mustChangePassword: !!u.must_change_password,
+    stations: ids.length ? await q('select id,name from stations where id=any($1) order by name', [ids]) : [], language: u.language ?? 'cs', theme: u.theme ?? 'system', mustChangePassword: !!u.must_change_password, impersonatedBy: u.impersonated_by ?? null,
   }
 }
 // Verified against when the user does not exist, so both cases take equally long.
@@ -84,7 +84,7 @@ export default async function (app: App) {
     return me(req.actor)
   })
   const own = async (req: { actor: Actor }, password: string) => {
-    if (req.actor.kind !== 'user') throw forbidden()
+    if (req.actor.kind !== 'user' || req.actor.row.impersonated_by) throw forbidden()
     if (!await verifyPassword(password, req.actor.row.password_hash)) throw invalid('currentPassword', 'invalid', 'Wrong password')
   }
   app.post('/auth/change-password', { config: { perm: 'any', allowPasswordChange: true, ...slow }, schema: { body: z.object({ currentPassword: z.string().max(200), newPassword: Password }) } }, async (req, rep) => {
@@ -95,7 +95,7 @@ export default async function (app: App) {
     rep.code(204)
   })
   app.post('/auth/totp/setup', { config: { perm: 'any', allowPasswordChange: true } }, async req => {
-    if (req.actor.kind !== 'user') throw forbidden()
+    if (req.actor.kind !== 'user' || req.actor.row.impersonated_by) throw forbidden()
     if (req.actor.row.totp_enabled) throw conflict('totp', 'Two-factor authentication is already on')
     const secret = newTotpSecret()
     await q('update users set totp_secret=$2 where id=$1', [req.actor.id, encrypt(secret)])
@@ -181,22 +181,26 @@ export default async function (app: App) {
 
   // ---- customers ---------------------------------------------------------------------------
   const text = z.string().max(500).nullable().default(null)
-  const CustomerBody = z.object({ name: z.string().min(1).max(200), companyId: text, vatId: text, email: text, phone: text, address: text, note: text, active: z.boolean().default(true) })
+  const CustomerBody = z.object({ name: z.string().min(1).max(200), companyId: text, vatId: text, email: text, phone: text, address: text, note: text, active: z.boolean().default(true), parentId: z.uuid().nullable().optional() })
   const CUSTOMERS = '(select c.*, (select count(*) from stations s where s.customer_id=c.id) station_count from customers c) c'
-  const customer = (r: Row) => ({ id: r.id, name: r.name, ...r.data, active: r.active, stationCount: r.station_count })
+  const customer = (r: Row) => ({ id: r.id, name: r.name, ...r.data, brand: undefined, active: r.active, stationCount: r.station_count, parentId: r.parent_id })
+  // Notes are for the staff.
+  const shown = (a: Actor, r: Row) => { const c = customer(r); if (a.stationIds) delete c.note; return c }
+  const parentOk = async (id: string | null, parent: string | null | undefined) => { if (parent && id && (parent === id || (await customersOf(id)).includes(parent))) throw invalid('parentId', 'loop', 'A customer cannot be its own partner') }
   const oneCustomer = async (id: string) => { const r = await one(`select * from ${CUSTOMERS} where id=$1`, [id]); if (!r) throw notFound(); return customer(r) }
-  app.get('/customers', { config: { perm: 'customers:read' } }, async () => (await q(`select * from ${CUSTOMERS} order by lower(name)`)).map(customer))
-  app.get('/customers/:id', { config: { perm: 'customers:read' }, schema: { params: Id } }, req => oneCustomer(req.params.id))
+  app.get('/customers', { config: { perm: 'customers:read' } }, async req => (await q(`select * from ${CUSTOMERS} where ($1::uuid[] is null or id=any($1)) order by lower(name)`, [await customerScope(req.actor)])).map(r => shown(req.actor, r)))
+  app.get('/customers/:id', { config: { perm: 'any' }, schema: { params: Id } }, async req => { if (!req.actor.permissions.has('customers:read') && !req.actor.permissions.has('billing:read')) throw forbidden(); const s = await customerScope(req.actor); if (s && !s.includes(req.params.id)) throw notFound(); const r = await one(`select * from ${CUSTOMERS} where id=$1`, [req.params.id]); if (!r) throw notFound(); return shown(req.actor, r) })
   app.post('/customers', { config: { perm: 'customers:write' }, schema: { body: CustomerBody } }, async (req, rep) => {
-    const { name, active, ...data } = req.body
-    const r = await one('insert into customers(name,active,data) values ($1,$2,$3) returning id', [name, active, JSON.stringify(data)])
+    const { name, active, parentId, ...data } = req.body
+    const r = await one('insert into customers(name,active,data,parent_id) values ($1,$2,$3,$4) returning id', [name, active, JSON.stringify(data), parentId ?? null])
     await audit(req, 'customer-create', name)
     rep.code(201)
     return oneCustomer(r!.id)
   })
   app.put('/customers/:id', { config: { perm: 'customers:write' }, schema: { params: Id, body: CustomerBody } }, async req => {
-    const { name, active, ...data } = req.body
-    await q('update customers set name=$2,active=$3,data=$4 where id=$1', [req.params.id, name, active, JSON.stringify(data)])
+    const { name, active, parentId, ...data } = req.body
+    await parentOk(req.params.id, parentId)
+    await q('update customers set name=$2,active=$3,data=data||$4::jsonb,parent_id=case when $5 then $6 else parent_id end where id=$1', [req.params.id, name, active, JSON.stringify(data), parentId !== undefined, parentId ?? null])
     await audit(req, 'customer-update', name)
     return oneCustomer(req.params.id)
   })

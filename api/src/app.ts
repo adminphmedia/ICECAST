@@ -21,6 +21,13 @@ import monitoring from './routes/monitoring.ts'
 import programme from './routes/programme.ts'
 import content from './routes/content.ts'
 import pages from './routes/pages.ts'
+import network, { listen } from './routes/network.ts'
+import business, { isBrandOrigin, loadBrandOrigins } from './routes/business.ts'
+import ads, { publicAds } from './routes/ads.ts'
+import automation, { mcp } from './routes/automation.ts'
+import security from './routes/security.ts'
+import operations, { metrics, statusPages } from './routes/operations.ts'
+import { useApp } from './actions.ts'
 import archive, { shares } from './routes/archive.ts'
 
 export async function buildApp(): Promise<App> {
@@ -32,7 +39,7 @@ export async function buildApp(): Promise<App> {
   app.setSerializerCompiler(serializerCompiler)
   loadDocs()
 
-  const allowed = (o: string) => env.corsOrigins.includes('*') || env.corsOrigins.some(a => a === o || (a.startsWith('https://*.') && o.startsWith('https://') && o.endsWith(a.slice(9))))
+  const allowed = (o: string) => env.corsOrigins.includes('*') || env.corsOrigins.some(a => a === o || (a.startsWith('https://*.') && o.startsWith('https://') && o.endsWith(a.slice(9)))) || isBrandOrigin(o)
   setCors(allowed)
   await app.register(cors, { origin: (o, cb) => cb(null, !o || allowed(o)), exposedHeaders: ['X-Draft-Revision', 'Content-Disposition', 'Retry-After'], methods: ['GET', 'POST', 'PUT', 'DELETE'], maxAge: 600 })
   await app.register(rateLimit, { max: 1200, timeWindow: '1 minute', allowList: req => req.url.startsWith('/api/v1/agent/'), errorResponseBuilder: () => new ApiError(429, 'rate_limited', 'Too many requests') })
@@ -55,14 +62,17 @@ export async function buildApp(): Promise<App> {
     return rep.code(500).send({ error: { code: 'internal_error', message: 'Internal error' } })
   })
 
-  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive, programme, content]) await api.register(r) }, { prefix: '/api/v1' })
+  await app.register(async api => { for (const r of [account, nodes, stations, stats, system, agent, docs, playout, monitoring, archive, programme, content, network, business, ads, automation, security, operations]) await api.register(r) }, { prefix: '/api/v1' })
   await app.register(publicRoutes)
   await app.register(shares)
   await app.register(pages)
+  for (const r of [listen, publicAds, mcp, metrics, statusPages]) await app.register(r)
   app.get('/api/v1/openapi.json', { config: { perm: 'any' }, schema: { hide: true } }, async () => app.swagger())
   // Modules of later versions: the interface shows "coming soon".
-  for (const p of ['plans', 'invoices', 'campaigns', 'tickets', 'costs', 'balancer', 'intelligence', 'signal-dna', 'digital-twin', 'observatory'])
+  for (const p of ['intelligence', 'signal-dna', 'digital-twin', 'observatory'])
     app.all(`/api/v1/${p}`, { config: { perm: 'any' }, schema: { hide: true } }, () => { throw new ApiError(501, 'not_available', 'This module comes in a later version') })
   await app.ready()
+  useApp(app)
+  await loadBrandOrigins()
   return app
 }

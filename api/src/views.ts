@@ -1,12 +1,14 @@
 import { q, type Row } from './db.ts'
 import { maskIp } from './auth.ts'
-import { instanceReport, live, nodeOnline, nodeReport, nowPlaying, stationReport, type LiveListenerRaw, type MountStat } from './live.ts'
+import { instanceReport, listenersOf, live, nodeOnline, nodeReport, nowPlaying, stationReport, type LiveListenerRaw, type MountStat } from './live.ts'
 import { lookup, playerOf } from './geo.ts'
 import { routesFor } from './compile.ts'
 import type { IcecastConfig } from './icecast.ts'
 
 /** Public address of a mount: through HTTPS when the node has a public name, otherwise directly on the port. */
 export function listenUrl(host: string | null, port: number, mount: string): string {
+  // A bare address cannot have a certificate.
+  if (host && /^[\d.]+$|:/.test(host)) return `http://${host.includes(':') ? `[${host}]` : host}:${port}${encodeURI(mount)}`
   return host && host !== 'localhost' ? `https://${host}${port === 8000 ? '' : `/_${port}`}${encodeURI(mount)}` : `http://localhost:${port}${encodeURI(mount)}`
 }
 const mainPort = (c: IcecastConfig) => c.listenSockets.find(s => s.type === 'normal')?.port ?? 8000
@@ -66,7 +68,7 @@ export type StationLive = { status: 'online' | 'backup' | 'silent' | 'offline' |
 /** Live state of many stations at once; needs the rows of their sources and outputs. */
 export function stationLive(st: Row, sources: Row[], outputs: Row[]): StationLive {
   const np = nowPlaying.get(st.id), rep = stationReport(st.node_id, st.id)
-  const listeners = outputs.reduce((n, o) => n + (o.instance_id ? instanceReport(o.instance_id)?.mounts.find(m => m.mountName === o.mount_name)?.listeners ?? 0 : 0), 0)
+  const listeners = listenersOf(st, outputs)
   const first = outputs.find(o => o.enabled && rep?.outputs[o.id]?.source !== undefined)
   const active = first ? rep!.outputs[first.id]!.source || null : null
   let status: StationLive['status'] = 'offline'

@@ -33,7 +33,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 FROM ubuntu:26.04
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      icecast2 liquidsoap ffmpeg fdkaac ca-certificates curl tini media-types tzdata \
+      icecast2 liquidsoap ffmpeg fdkaac ca-certificates curl tini media-types tzdata mtr-tiny \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=fdk /out/usr/local/lib/ /usr/local/lib/
 COPY --from=icecast /out/usr/bin/icecast2 /usr/bin/icecast2

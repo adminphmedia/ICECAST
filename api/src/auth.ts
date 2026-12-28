@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { q, one, type Row } from './db.ts'
 import { sha256, newToken } from './crypto.ts'
+import { innerActor } from './actions.ts'
 import { ApiError, forbidden, notFound } from './errors.ts'
 
 const ALL = ['system:read', 'system:write', 'instances:read', 'instances:write', 'instances:control', 'stations:read', 'stations:write', 'routing:read', 'routing:write', 'routing:switch', 'media:read', 'media:write', 'metadata:write',
@@ -36,23 +37,37 @@ export async function createSession(userId: string, ip: string): Promise<{ token
   return { token, expiresAt: r!.expires_at }
 }
 
+/** A partner also sees the customers it looks after, however deep. */
+export const customersOf = async (id: string): Promise<string[]> => (await q('with recursive t(id) as (select $1::uuid union select c.id from customers c join t on c.parent_id=t.id) select id from t', [id])).map(r => r.id)
+/** null = every customer */
+export async function customerScope(a: Actor): Promise<string[] | null> {
+  if (a.kind === 'user' && a.role === 'customer') return a.row.customer_id ? customersOf(a.row.customer_id) : []
+  return a.stationIds ? (await q('select distinct customer_id id from stations where id=any($1) and customer_id is not null', [[...a.stationIds]])).map(r => r.id) : null
+}
 export async function userActor(u: Row, tokenHash: string): Promise<Actor> {
   const permissions = new Set<string>([...byRole[u.role as Role], ...u.extra_permissions])
   let stationIds: Set<string> | null = null
   if (u.role === 'station') stationIds = new Set((await q('select station_id id from user_stations where user_id=$1', [u.id])).map(r => r.id))
-  if (u.role === 'customer') stationIds = new Set(u.customer_id ? (await q('select id from stations where customer_id=$1', [u.customer_id])).map(r => r.id) : [])
+  if (u.role === 'customer') {
+    const all = u.customer_id ? await customersOf(u.customer_id) : []
+    stationIds = new Set((await q('select id from stations where customer_id=any($1)', [all])).map(r => r.id))
+    if (all.length > 1) permissions.add('customers:read')
+  }
   return { kind: 'user', id: u.id, username: u.username, role: u.role, permissions, stationIds, row: u, tokenHash }
 }
 
 async function authenticate(token: string): Promise<Actor | null> {
   const hash = sha256(token)
   if (token.startsWith('orca_s_')) {
-    const u = await one(`select u.*, s.expires_at session_expires from sessions s join users u on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now() and u.active`, [hash])
+    const u = await one(`select u.*, s.expires_at session_expires, s.impersonated_by from sessions s join users u on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now() and u.active`, [hash])
     if (!u) return null
     // Sliding expiry, written at most every ten minutes.
+    // Acting as somebody else ends after an hour and does not need the other person's password change or second factor.
+    if (u.impersonated_by) return userActor({ ...u, must_change_password: false }, hash)
     if (u.session_expires.getTime() - Date.now() < 12 * 3600e3 - 600e3) await q(`update sessions set expires_at=now()+${SESSION} where token_hash=$1`, [hash])
     return userActor(u, hash)
   }
+  if (token.startsWith('orca_i_')) return innerActor(token)
   if (token.startsWith('orca_k_')) {
     const k = await one('select * from api_keys where (token_hash=$1 or (old_token_hash=$1 and old_expires_at>now())) and (expires_at is null or expires_at>now())', [hash])
     if (!k) return null
@@ -76,9 +91,10 @@ export const forgetSettings = () => { cached = null }
 export function installAuth(app: FastifyInstance): void {
   app.decorateRequest('actor', null as unknown as Actor)
   app.addHook('onRequest', async req => {
-    if (!req.url.startsWith('/api/')) return
+    const perm = req.routeOptions.config?.perm
+    // Public pages outside /api/ need not declare anything; those that do are guarded like the rest.
+    if (!req.url.startsWith('/api/') && !perm) return
     if (req.is404) throw notFound()
-    const perm = req.routeOptions.config.perm
     if (perm === 'public') return
     // A route without a declared permission is a programming error: refuse it.
     if (!perm) throw forbidden()
@@ -88,7 +104,7 @@ export function installAuth(app: FastifyInstance): void {
     if (actor.kind === 'user' && !req.routeOptions.config.allowPasswordChange) {
       if (actor.row.must_change_password) throw new ApiError(403, 'password_change_required', 'Change the password first')
       const s = await settings()
-      if (s.requireTotpRoles.includes(actor.role!) && !actor.row.totp_enabled) throw new ApiError(403, 'totp_setup_required', 'Two-factor authentication is required')
+      if (s.requireTotpRoles.includes(actor.role!) && !actor.row.totp_enabled && !actor.row.impersonated_by && !await one('select 1 from passkeys where user_id=$1', [actor.id])) throw new ApiError(403, 'totp_setup_required', 'Two-factor authentication is required')
       if (actor.role === 'admin' && s.adminAllowedIps.length && !s.adminAllowedIps.some(x => ipMatches(req.ip, x))) throw forbidden()
     }
     if (perm !== 'any' && ![perm].flat().every(p => actor.permissions.has(p))) throw forbidden()
@@ -123,7 +139,7 @@ export async function stationOf(req: FastifyRequest, id: string): Promise<Row> {
 }
 
 export async function audit(req: FastifyRequest, action: string, target: string | null, detail: object = {}): Promise<void> {
-  await q('insert into audit_log(username,action,target,detail,ip) values ($1,$2,$3,$4,$5)', [req.actor?.username ?? null, action, target, JSON.stringify(detail), req.ip])
+  await q('insert into audit_log(username,action,target,detail,ip) values ($1,$2,$3,$4,$5)', [req.actor?.row?.impersonated_by ? `${req.actor.row.impersonated_by} → ${req.actor.username}` : req.actor?.username ?? null, action, target, JSON.stringify(detail), req.ip])
 }
 
 export const isStaff = (a: Actor) => a.stationIds === null

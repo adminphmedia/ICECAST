@@ -19,17 +19,17 @@ const link = (l: Row) => ({
 })
 
 /** What the program needs to send its sound here. */
-async function encoderOf(l: Row) {
-  const s = l.source_id && await one("select s.*, t.node_id, n.public_host from sources s join stations t on t.id=s.station_id join nodes n on n.id=t.node_id where s.id=$1 and s.data->>'kind'='push'", [l.source_id])
+async function encoderOf(l: Row, standby = false) {
+  const s = l.source_id && await one("select s.*, n.id node_id, n.public_host from sources s join stations t on t.id=s.station_id join nodes n on n.id=case when $2 then (t.network->>'standbyNodeId')::uuid else t.node_id end where s.id=$1 and s.data->>'kind'='push'", [l.source_id, standby])
   const inst = s && await one('select active from instances where node_id=$1 order by created_at,id limit 1', [s.node_id])
   if (!s || !inst || !s.password_enc) return null
   const sock = (inst.active as IcecastConfig).listenSockets.find(x => x.type === 'normal')!
-  return { protocol: 'icecast', host: (s.public_host || env.publicHost || 'localhost') as string, port: sock.port, tls: sock.tls !== 'disabled', mount: s.data.mountName as string, username: (s.data.username || 'source') as string, password: decrypt(s.password_enc) }
+  return { protocol: 'icecast', host: (s.public_host || (standby ? '' : env.publicHost || 'localhost')) as string, port: sock.port, tls: sock.tls !== 'disabled', mount: s.data.mountName as string, username: (s.data.username || 'source') as string, password: decrypt(s.password_enc) }
 }
 async function configOf(l: Row) {
-  const st = (await one('select * from stations where id=$1', [l.station_id]))!, encoder = await encoderOf(l)
+  const st = (await one('select * from stations where id=$1', [l.station_id]))!, encoder = await encoderOf(l), second = await encoderOf(l, true), standby = second?.host ? { encoder: second } : null
   const station = { id: st.id as string, name: st.name as string, slug: st.slug as string, genre: st.data.genre as string | null, description: st.data.description as string | null, website: st.data.website as string | null }
-  return { revision: createHash('sha256').update(JSON.stringify([station, encoder])).digest('hex').slice(0, 16), station, encoder, playerUrl: `${env.publicUrl}/player/${st.slug}`, publicUrl: `${env.publicUrl}/api/v1/public/stations/${st.slug}` }
+  return { revision: createHash('sha256').update(JSON.stringify(standby ? [station, encoder, standby] : [station, encoder])).digest('hex').slice(0, 16), station, encoder, standby, playerUrl: `${env.publicUrl}/player/${st.slug}`, publicUrl: `${env.publicUrl}/api/v1/public/stations/${st.slug}` }
 }
 async function linkOf(req: FastifyRequest, token?: string): Promise<Row> {
   const t = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? token

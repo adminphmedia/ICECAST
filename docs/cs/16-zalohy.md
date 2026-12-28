@@ -30,8 +30,4 @@ docker compose exec -T db pg_dump -U orca orca | gzip > orca-databaze.sql.gz
 ```
 
 ## Aktualizace
-```
-git pull
-./install.sh
-```
-Přestavba kontejneru s vysíláním odpojí posluchače i enkodéry na několik sekund až desítek sekund. Dělej ji mimo hlavní vysílací čas. Když se změní jen administrace, stačí `docker compose up -d --build api` a vysílání běží bez přerušení.
+Popis je v kapitole **Aktualizace systému**. Stačí spustit `./update.sh`.

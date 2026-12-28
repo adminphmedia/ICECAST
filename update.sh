@@ -38,6 +38,7 @@ J
   chmod 644 state/update.json.new; mv state/update.json.new state/update.json
 }
 
+[ ! -f deploy/prepare.sh ] || sh deploy/prepare.sh || true
 git fetch -q --prune origin 2>/dev/null || { report failed "The repository cannot be reached"; fail "The repository cannot be reached. If it is private now, run ./update.sh --key"; }
 if [ -z "$TARGET" ]; then
   # Released versions are on the branch stable, work in progress on main.
@@ -79,6 +80,7 @@ git checkout -q --detach "$NEW"
 undo_files() { git checkout -q --detach "$OLD"; for s in api node; do docker image inspect "orca-$s:previous" >/dev/null 2>&1 && docker tag "orca-$s:previous" "orca-$s:latest"; done; }
 if ! dc build --quiet; then undo_files; FINISHED="\"$(now)\""; report failed "The new version could not be built"; fail "The new version could not be built. The present version keeps running, nothing was changed."; fi
 
+[ ! -f deploy/prepare.sh ] || sh deploy/prepare.sh || true
 say "3/4 Starting"
 answers() { dc exec -T api node -e "fetch('http://127.0.0.1:8080/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" >/dev/null 2>&1; }
 restarts() { docker inspect -f '{{.RestartCount}}' "$(dc ps -aq api)" 2>/dev/null || echo 99; }

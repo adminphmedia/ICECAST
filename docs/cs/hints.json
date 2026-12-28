@@ -665,24 +665,39 @@
  },
  "automation": {
   "title": "Automatizace",
-  "what": "Pravidla, která reagují na události.",
-  "how": "Tento modul připravujeme. Přepnutí na zálohu při výpadku už funguje samo.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Pravidla, která navrhnou nebo provedou zásah.",
+  "how": "V režimu Navrhnout čeká zásah na člověka. Limit brání opakování.",
+  "steps": [
+   "Vyber událost a podmínky",
+   "Přidej akci",
+   "Vyzkoušej nanečisto",
+   "Nech režim Navrhnout, dokud si nejsi jistý"
+  ],
+  "docSlug": "automatizace"
  },
  "billing": {
   "title": "Fakturace",
-  "what": "Služby, ceny a faktury zákazníků.",
-  "how": "Tento modul připravujeme. Fakturační údaje zákazníků už můžeš vyplnit.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Tarify, koncepty a vystavené faktury.",
+  "how": "Koncept se počítá ze změřené spotřeby. Vystavená faktura dostane číslo a už se nemění.",
+  "steps": [
+   "Vyplň dodavatele",
+   "Založ tarif a přiřaď ho zákazníkovi",
+   "Vytvoř koncepty za měsíc",
+   "Zkontroluj je a vystav"
+  ],
+  "docSlug": "zakaznici-a-fakturace"
  },
  "ads": {
-  "title": "Reklamní systém",
-  "what": "Kampaně a spoty ve vysílání.",
-  "how": "Tento modul připravujeme. Zatím nic nenastavuješ.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "Reklama",
+  "what": "Spoty před poslechem a ve vysílání.",
+  "how": "Neschválený spot se nevysílá. Každé přehrání má důkaz.",
+  "steps": [
+   "Nahraj a schval spot",
+   "Založ kampaň",
+   "Podívej se na odhad",
+   "Spusť kampaň"
+  ],
+  "docSlug": "reklama"
  },
  "intelligence": {
   "title": "Inteligence",
@@ -711,11 +726,17 @@
   "docSlug": "pripravujeme"
  },
  "failover": {
-  "title": "Failover",
-  "what": "Převzetí vysílání jiným serverem.",
-  "how": "Tento modul připravujeme. Záložní zdroje jedné stanice už fungují, nastavíš je ve směrování.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "Servery a převzetí",
+  "what": "Na kterých serverech stanice běží a kdo ji převezme.",
+  "how": "Noví posluchači jdou na funkční server. Záložní server začne vysílat, když se hlavní odmlčí.",
+  "steps": [
+   "Přidej druhý server",
+   "Vyber distribuční servery",
+   "Zvol záložní server",
+   "Zapni automatické převzetí",
+   "Dej posluchačům společnou adresu"
+  ],
+  "docSlug": "vice-serveru"
  },
  "digital-twin": {
   "title": "Digital Twin",
@@ -745,9 +766,13 @@
  "economics": {
   "title": "Náklady a výnosy",
   "what": "Kolik která stanice stojí a vydělá.",
-  "how": "Tento modul připravujeme. Přenesená data už vidíš ve statistikách.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "how": "Cena serverů se dělí podle výkonu, místa a přenosu.",
+  "steps": [
+   "Vyplň měsíční cenu serverů",
+   "Nastav podíly",
+   "Porovnej marže stanic"
+  ],
+  "docSlug": "zakaznici-a-fakturace"
  },
  "notifications": {
   "title": "Upozornění",
@@ -917,5 +942,81 @@
    "Připoj program na plánování hudby."
   ],
   "docSlug": "autodj"
+ },
+ "tickets": {
+  "title": "Požadavky",
+  "what": "Dotazy, závady a objednávky zákazníků.",
+  "how": "Interní poznámku zákazník nevidí. Schválená objednávka změní tarif.",
+  "steps": [
+   "Otevři požadavek",
+   "Odpověz, nebo přidej interní poznámku",
+   "Změň stav"
+  ],
+  "docSlug": "zakaznici-a-fakturace"
+ },
+ "approvals": {
+  "title": "Ke schválení",
+  "what": "Návrhy pravidel, AI agentů a naléhavá hlášení.",
+  "how": "Schválit může jen ten, kdo by akci směl provést. Hlášení potřebuje dva lidi.",
+  "steps": [
+   "Přečti důvod",
+   "Zkontroluj, zda se dotkne vysílání",
+   "Schval nebo zamítni"
+  ],
+  "docSlug": "automatizace"
+ },
+ "mcp": {
+  "title": "Přístup pro AI",
+  "what": "Co smí AI agenti připojení přes MCP.",
+  "how": "Standardně jen čtou podle oprávnění klíče.",
+  "steps": [
+   "Vytvoř API klíč jen pro čtení",
+   "Zadej agentovi adresu /mcp a klíč",
+   "Povol jednotlivé akce jen s potvrzením"
+  ],
+  "docSlug": "automatizace"
+ },
+ "status-page": {
+  "title": "Stránka stavu",
+  "what": "Veřejná stránka s dostupností stanic.",
+  "how": "Incident se ukáže, až k němu napíšeš veřejný text.",
+  "steps": [
+   "Vyber stanice",
+   "Zapni stránku",
+   "Pošli zákazníkům adresu /status"
+  ],
+  "docSlug": "provoz"
+ },
+ "capacity": {
+  "title": "Kapacita",
+  "what": "Kolik se na servery ještě vejde.",
+  "how": "Počítá se z posledních 14 dní, předpověď po dvou dnech měření.",
+  "steps": [
+   "Zkontroluj zatížení",
+   "Podívej se, kdy se zaplní disk a linka",
+   "Přidej server včas"
+  ],
+  "docSlug": "provoz"
+ },
+ "privacy": {
+  "title": "Osobní údaje",
+  "what": "Vyhledání a výmaz údajů o osobě.",
+  "how": "Výmaz nejde vrátit. Souhrnná čísla zůstanou.",
+  "steps": [
+   "Zadej IP adresu, e-mail nebo jméno",
+   "Zkontroluj nález",
+   "Potvrď výmaz"
+  ],
+  "docSlug": "prihlaseni-a-soukromi"
+ },
+ "experience": {
+  "title": "Zkušenost posluchačů",
+  "what": "Rychlost startu a výpadky v našem přehrávači.",
+  "how": "Jiné aplikace tyto údaje neposílají.",
+  "steps": [
+   "Vyber období",
+   "Porovnej formáty a země"
+  ],
+  "docSlug": "provoz"
  }
 }

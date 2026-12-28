@@ -1,5 +1,14 @@
 # What is new
 
+## 0.4.0
+- **More servers:** one address for listeners chooses a working server, a standby takes a station over after a failure, a server can be emptied before maintenance.
+- **Customers and billing:** plans by usage, drafts and invoices (PDF with a payment QR code, ISDOC), partners with their own brand, requests, costs and margins.
+- **Advertising:** spots before listening and in the broadcast, VAST, proof of play.
+- **Automation:** rules that suggest or act, dry run, approvals, emergency announcements by two people, access for AI agents (MCP) read-only by default.
+- **Sign-in:** passkeys, company account over OpenID Connect, list of devices, security check, personal data.
+- **Operation:** public status page, SLA, capacity, test restore of backups and their copies elsewhere, Prometheus, import from Icecast and AzuraCast.
+- **Further servers** are installed with `./install-node.sh` and get their own certificate.
+
 ## 0.3.0
 - **Playout programs:** ORCA RadioAir connects with one code and sends songs, covers, programmes, DAB+ texts, the schedule and the log; other programs use one address.
 - **AutoDJ:** a music library, playlists, a queue, announcements and uploading over SFTP. It plays without the administration.

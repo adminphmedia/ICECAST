@@ -90,6 +90,9 @@ export async function levels(stationId: string, from: Date, to: Date): Promise<{
   return { step, points: rows.map(r => ({ time: r.t, lufs: round(r.l), peakDb: round(r.p) })) }
 }
 
+export const incidentsVisible = "($1::uuid[] is null or station_id=any($1) or (station_id is null and node_id in (select node_id from stations where id=any($1))))"
+export const qualityDefaults = { availability: 40, audio: 25, source: 15, metadata: 10, archive: 10 }
+export const qualityWeights = async (): Promise<typeof qualityDefaults> => ({ ...qualityDefaults, ...(await one("select value from settings where key='quality-weights'"))?.value })
 export async function quality(st: Row, from: Date, to: Date, sla: number) {
   const [av, lv, bk, dr, tr] = await Promise.all([
     availability(st, from, to), one('select sum(seconds)::float8 s, sum(bad_seconds)::float8 b from levels where station_id=$1 and bucket>=$2 and bucket<$3', [st.id, from, to]),
@@ -97,17 +100,17 @@ export async function quality(st: Row, from: Date, to: Date, sla: number) {
     one('select count(*) n from source_connections c join sources s on s.id=c.source_id where s.station_id=$1 and c.disconnected_at>=$2 and c.disconnected_at<$3', [st.id, from, to]), one("select count(distinct date_trunc('hour',time)) h, min(time) f from tracks where station_id=$1 and time>=$2 and time<$3", [st.id, from, to]),
   ])
   const total = Math.max(1, (Math.min(to.getTime(), Date.now()) - Math.max(from.getTime(), st.created_at.getTime())) / 1000), clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n))), complete = st.recording?.enabled ? await completeness(st, 'output', from, to) : null
-  const parts = {
+  const w = await qualityWeights(), parts = {
     // 95 % and less is zero: over a month that is a day and a half of silence.
-    availability: { weight: 40, score: av.percent === null ? null : clamp((av.percent - 95) * 20), measurements: { percent: av.percent, slaTargetPercent: sla, outages: av.outages } },
-    audio: { weight: 25, score: lv?.s ? clamp(100 * (1 - lv.b / lv.s)) : null, measurements: { measuredSeconds: lv?.s ?? 0, badSeconds: lv?.b ?? 0 } },
-    source: { weight: 15, score: clamp(100 * (1 - bk!.s / total) - Math.min(30, dr!.n * 2)), measurements: { backupSeconds: Math.round(bk!.s), disconnections: dr!.n } },
-    metadata: { weight: 10, score: tr?.f ? clamp(100 * tr.h / Math.max(1, Math.ceil((Math.min(to.getTime(), Date.now()) - tr.f.getTime()) / 3600e3))) : null, measurements: { hoursWithTitles: tr?.h ?? 0 } },
-    archive: { weight: 10, score: complete?.percent === null || !complete ? null : clamp(complete.percent), measurements: { completenessPercent: complete?.percent ?? null } },
+    availability: { weight: w.availability, score: av.percent === null ? null : clamp((av.percent - 95) * 20), measurements: { percent: av.percent, slaTargetPercent: sla, outages: av.outages } },
+    audio: { weight: w.audio, score: lv?.s ? clamp(100 * (1 - lv.b / lv.s)) : null, measurements: { measuredSeconds: lv?.s ?? 0, badSeconds: lv?.b ?? 0 } },
+    source: { weight: w.source, score: clamp(100 * (1 - bk!.s / total) - Math.min(30, dr!.n * 2)), measurements: { backupSeconds: Math.round(bk!.s), disconnections: dr!.n } },
+    metadata: { weight: w.metadata, score: tr?.f ? clamp(100 * tr.h / Math.max(1, Math.ceil((Math.min(to.getTime(), Date.now()) - tr.f.getTime()) / 3600e3))) : null, measurements: { hoursWithTitles: tr?.h ?? 0 } },
+    archive: { weight: w.archive, score: complete?.percent === null || !complete ? null : clamp(complete.percent), measurements: { completenessPercent: complete?.percent ?? null } },
   }
   // What a station does not use does not lower its score.
   const used = Object.values(parts).filter(p => p.score !== null)
-  return { score: used.length ? Math.round(used.reduce((n, p) => n + p.score! * p.weight, 0) / used.reduce((n, p) => n + p.weight, 0)) : null, parts }
+  return { score: used.some(p => p.weight) ? Math.round(used.reduce((n, p) => n + p.score! * p.weight, 0) / used.reduce((n, p) => n + p.weight, 0)) : null, parts }
 }
 
 // ---- listening in the administration ----------------------------------------------------------------
@@ -196,7 +199,7 @@ export default async function (app: App) {
   })
 
   // ---- incidents -----------------------------------------------------------------------------------------
-  const visible = "($1::uuid[] is null or station_id=any($1) or (station_id is null and node_id in (select node_id from stations where id=any($1))))"
+  const visible = incidentsVisible
   const incidentOf = async (req: FastifyRequest, id: string) => { const i = await one(`select * from incidents where ${visible} and id=$2`, [mine(req), id]); if (!i) throw notFound(); return i }
   app.get('/incidents', { ...I, schema: { querystring: Paging.extend(LangQ.shape).extend({ state: z.enum(['open', 'acknowledged', 'resolved', 'active']).optional(), severity: z.enum(['info', 'warning', 'critical']).optional(), stationId: z.uuid().optional(), from: z.iso.datetime({ offset: true }).optional(), to: z.iso.datetime({ offset: true }).optional() }) } }, async req => {
     const f = req.query, lang = langOf(req)

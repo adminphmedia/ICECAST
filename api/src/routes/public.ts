@@ -1,6 +1,7 @@
 import { type App, z } from '../http.ts'
 import { q, one, type Row } from '../db.ts'
-import { notFound } from '../errors.ts'
+import { invalid, notFound } from '../errors.ts'
+import { lookup } from '../geo.ts'
 import { createReadStream } from 'node:fs'
 import { bus, nowPlaying } from '../live.ts'
 import { dlsFile, imagePath, onAir } from '../playout.ts'
@@ -57,6 +58,14 @@ export default async function (app: App) {
     res.on('close', () => { clearInterval(t); bus.off('track', f); bus.off('on-air', g) })
   })
   // ---- data from the playout program ---------------------------------------------------------
+  app.post('/api/v1/public/stations/:slug/experience', { config: { perm: 'public', rateLimit: { max: 30, timeWindow: '1 minute' } }, bodyLimit: 2000, schema: { params: Slug } }, async (req, rep) => {
+    let x: unknown; try { x = typeof req.body === 'string' ? JSON.parse(req.body) : req.body } catch { x = null }
+    const n = (max: number) => z.number().int().min(0).max(max), r = z.object({ startMs: n(600_000).nullable(), stalls: n(10_000), stalledMs: n(864e5), seconds: n(30 * 86400), failed: z.boolean(), codec: z.string().max(20).nullable() }).safeParse(x)
+    if (!r.success) throw invalid('body', 'invalid', 'Unknown shape')
+    const b = r.data, st = await bySlug(req.params.slug)
+    await q('insert into experience(station_id,start_ms,stalls,stalled_ms,seconds,failed,codec,country) values ($1,$2,$3,$4,$5,$6,$7,$8)', [st.id, b.startMs, b.stalls, Math.min(b.stalledMs, b.seconds * 1000), b.seconds, b.failed, b.codec, lookup(req.ip).country])
+    rep.code(204)
+  })
   app.get('/api/v1/public/stations/:slug/on-air', { ...o, schema: { params: Slug } }, async req => onAir((await bySlug(req.params.slug)).id))
   app.get('/api/v1/public/stations/:slug/history', { ...o, schema: { params: Slug, querystring: z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }) } }, async req =>
     (await q('select time, artist, title, artwork_url from tracks where station_id=$1 order by time desc limit $2', [(await bySlug(req.params.slug)).id, req.query.limit])).map(t => ({ startedAt: t.time, artist: t.artist, title: t.title, artworkUrl: t.artwork_url })))
@@ -88,7 +97,7 @@ export default async function (app: App) {
     return picture(st.data.logoImage, rep)
   })
   app.get('/api/v1/public/images/:sha', { ...o, schema: { params: z.object({ sha: z.string().regex(/^[0-9a-f]{64}$/) }) } }, async (req, rep) => picture(req.params.sha, rep))
-  const page = async (s: Row, lang: unknown, accept: string | undefined, embed = false) => playerPage({ slug: s.slug, ...await info(s), css: publicOf(s).customCss, installable: publicOf(s).installable, chromecast: publicOf(s).chromecast, embed, more: publicOf(s).showSchedule || publicOf(s).showHistory, lang: lang === 'cs' || lang === 'en' ? lang : /^\s*(cs|sk)/i.test(accept ?? '') ? 'cs' : 'en' })
+  const page = async (s: Row, lang: unknown, accept: string | undefined, embed = false) => playerPage({ slug: s.slug, ...await info(s), css: publicOf(s).customCss, installable: publicOf(s).installable, chromecast: publicOf(s).chromecast, embed, ads: !!await one("select 1 from campaigns where status='running' and data->>'type'='preroll' and (data->'stationIds'='[]' or data->'stationIds' ? $1) limit 1", [s.id]), more: publicOf(s).showSchedule || publicOf(s).showHistory, lang: lang === 'cs' || lang === 'en' ? lang : /^\s*(cs|sk)/i.test(accept ?? '') ? 'cs' : 'en' })
   const html = (rep: { type: (t: string) => { header: (k: string, v: string) => unknown } }) => rep.type('text/html; charset=utf-8').header('Cache-Control', 'no-cache')
   app.get('/player/:slug', { ...o, schema: { hide: true, params: Slug, querystring: z.object({ lang: z.string().optional(), embed: z.string().optional() }) } }, async (req, rep) => { html(rep); return page(await bySlug(req.params.slug), req.query.lang, req.headers['accept-language'], req.query.embed === '1') })
   // A station's own domain shows its player.

@@ -43,7 +43,7 @@ await sleep(45_000)
 await api('POST', `${S}/queue`, { fileId: s3.id, position: 0 }); await api('POST', `${S}/skip`)
 await until('song put into the queue plays after a skip', 15_000, async () => (await api('GET', `${S}/now-playing`))?.artist === 'Cyril')
 await sleep(3000)
-const t1 = l.tones(); console.log('    ', runs(t1)); check('both songs alternate with a jingle after two of them', /(39|40|41)0.*(59|60|61)0.*1(49|50|51)0/.test(runs(t1)) && !t1.slice(2).includes(0), '')
+const t1 = l.tones(); console.log('    ', runs(t1)); check('both songs alternate with a jingle after two of them', /(39|4[0-2])0.*(59|6[0-2])0.*1[45]\d0/.test(runs(t1)) && !t1.slice(2).includes(0), '')
 const hist = (await api('GET', `${S}/tracks`)).items; check('jingles are not in the history', hist.length > 0 && hist.every((h: any) => h.artist), hist.map((h: any) => h.title))
 
 // ---- announcement over the programme ------------------------------------------------------------

@@ -665,24 +665,39 @@
  },
  "automation": {
   "title": "Automation",
-  "what": "Rules that react to events.",
-  "how": "This module is coming soon. Switching to a backup during an outage already works by itself.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Rules that suggest or make an intervention.",
+  "how": "In the mode Suggest a person decides. The limit prevents repetition.",
+  "steps": [
+   "Choose the event and conditions",
+   "Add an action",
+   "Try the dry run",
+   "Keep the mode Suggest until you are sure"
+  ],
+  "docSlug": "automatizace"
  },
  "billing": {
   "title": "Billing",
-  "what": "Services, prices and invoices of customers.",
-  "how": "This module is coming soon. You can already fill in the billing details of customers.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Plans, drafts and issued invoices.",
+  "how": "A draft comes from the measured usage. An issued invoice gets a number and no longer changes.",
+  "steps": [
+   "Fill in the supplier",
+   "Create a plan and give it to a customer",
+   "Create drafts for a month",
+   "Check and issue them"
+  ],
+  "docSlug": "zakaznici-a-fakturace"
  },
  "ads": {
   "title": "Advertising",
-  "what": "Campaigns and spots in the broadcast.",
-  "how": "This module is coming soon. There is nothing to set up yet.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "what": "Spots before listening and in the broadcast.",
+  "how": "A spot without approval is not played. Every play has a proof.",
+  "steps": [
+   "Upload and approve a spot",
+   "Create a campaign",
+   "See the estimate",
+   "Start the campaign"
+  ],
+  "docSlug": "reklama"
  },
  "intelligence": {
   "title": "Intelligence",
@@ -711,11 +726,17 @@
   "docSlug": "pripravujeme"
  },
  "failover": {
-  "title": "Failover",
-  "what": "Another server taking over the broadcast.",
-  "how": "This module is coming soon. Backup sources of a station already work, set them up in routing.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "title": "Servers and takeover",
+  "what": "Where the station runs and who takes it over.",
+  "how": "New listeners go to a working server. The standby starts when the main server is silent.",
+  "steps": [
+   "Add a second server",
+   "Choose distribution servers",
+   "Choose the standby",
+   "Switch on automatic takeover",
+   "Give listeners the common address"
+  ],
+  "docSlug": "vice-serveru"
  },
  "digital-twin": {
   "title": "Digital Twin",
@@ -745,9 +766,13 @@
  "economics": {
   "title": "Costs and revenue",
   "what": "What each station costs and earns.",
-  "how": "This module is coming soon. You already see transferred data in the statistics.",
-  "steps": [],
-  "docSlug": "pripravujeme"
+  "how": "The price of servers is divided by computing, storage and traffic.",
+  "steps": [
+   "Fill in the monthly price of servers",
+   "Set the shares",
+   "Compare the margins"
+  ],
+  "docSlug": "zakaznici-a-fakturace"
  },
  "notifications": {
   "title": "Notifications",
@@ -917,5 +942,81 @@
    "Connect the music scheduling program."
   ],
   "docSlug": "autodj"
+ },
+ "tickets": {
+  "title": "Requests",
+  "what": "Questions, faults and orders of customers.",
+  "how": "Customers do not see internal notes. An approved order changes the plan.",
+  "steps": [
+   "Open a request",
+   "Answer or add an internal note",
+   "Change the state"
+  ],
+  "docSlug": "zakaznici-a-fakturace"
+ },
+ "approvals": {
+  "title": "Approvals",
+  "what": "Suggestions of rules and AI agents, emergency announcements.",
+  "how": "Only a person who may do the action can approve it. An announcement needs two people.",
+  "steps": [
+   "Read the reason",
+   "See whether it touches the broadcast",
+   "Approve or reject"
+  ],
+  "docSlug": "automatizace"
+ },
+ "mcp": {
+  "title": "Access for AI",
+  "what": "What AI agents connected through MCP may do.",
+  "how": "By default they only read, within the permissions of the key.",
+  "steps": [
+   "Create a read-only API key",
+   "Give the agent the address /mcp and the key",
+   "Allow single actions only with confirmation"
+  ],
+  "docSlug": "automatizace"
+ },
+ "status-page": {
+  "title": "Status page",
+  "what": "Public page with the availability of stations.",
+  "how": "An incident appears once you write its public text.",
+  "steps": [
+   "Choose stations",
+   "Switch the page on",
+   "Send customers the address /status"
+  ],
+  "docSlug": "provoz"
+ },
+ "capacity": {
+  "title": "Capacity",
+  "what": "How much still fits on the servers.",
+  "how": "Computed from the last 14 days, the forecast needs two days of measuring.",
+  "steps": [
+   "Check the load",
+   "See when the disk and line will be full",
+   "Add a server in time"
+  ],
+  "docSlug": "provoz"
+ },
+ "privacy": {
+  "title": "Personal data",
+  "what": "Finding and erasing data about a person.",
+  "how": "Erasing cannot be undone. Totals stay.",
+  "steps": [
+   "Enter an IP address, e-mail or name",
+   "Check what was found",
+   "Confirm the erasure"
+  ],
+  "docSlug": "prihlaseni-a-soukromi"
+ },
+ "experience": {
+  "title": "Experience of listeners",
+  "what": "Speed of the start and dropouts in our player.",
+  "how": "Other applications do not send these facts.",
+  "steps": [
+   "Choose a period",
+   "Compare formats and countries"
+  ],
+  "docSlug": "provoz"
  }
 }

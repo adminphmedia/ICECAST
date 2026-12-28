@@ -13,6 +13,11 @@ import { pollInputs } from './metadata.ts'
 import { autoEpisodes } from './podcasts.ts'
 import { dueReports } from './reports.ts'
 import { createBackup, deleteBackup } from './backup.ts'
+import { tendAds } from './ads.ts'
+import { startAutomation, watchRules } from './automation.ts'
+import { tendBilling } from './billing.ts'
+import { tendOperations, tendShield } from './operations.ts'
+import { tendNetwork } from './network.ts'
 
 const offline = new Set<string>()
 
@@ -40,6 +45,7 @@ async function hourly(): Promise<void> {
   const s = await settings(), days = (n: number) => `${n} days`
   await q('delete from samples where bucket < now()-$1::interval', [days(s.statsRetentionDays)])
   await q('delete from node_samples where bucket < now()-$1::interval', [days(Math.min(s.statsRetentionDays, 180))])
+  await q('delete from experience where time < now()-$1::interval', [days(s.statsRetentionDays)])
   await q('delete from levels where bucket < now()-$1::interval', [days(s.statsRetentionDays)])
   // Every second is kept for a week, then only the minute.
   await q("update levels set lufs=null, peak=null where lufs is not null and bucket < now()-interval '7 days'")
@@ -66,7 +72,9 @@ async function hourly(): Promise<void> {
 
 export function startJobs(log: FastifyBaseLogger): () => void {
   const run = (f: () => Promise<void>, ms: number) => { let busy = false; return setInterval(async () => { if (busy) return; busy = true; try { await f() } catch (err) { log.error({ err }, 'job') } finally { busy = false } }, ms) }
-  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000)]
+  const timers = [run(minute, 20_000), run(hourly, 3600_000), run(checkProblems, 3000), run(sendQueued, 2000), run(sendHeartbeat, 60_000), run(upkeep, 3600_000), run(pollInputs, 1000), run(sendDeliveries, 1000), run(watchStations, 10_000), run(measureNew, 15_000), run(autoEpisodes, 60_000), run(dueReports, 60_000), run(tendNetwork, 10_000), run(tendAds, 60_000), run(watchRules, 5000), run(tendBilling, 3600_000), run(tendOperations, 3600_000), run(tendShield, 20_000)]
   startIntegrations()
+  startAutomation()
+  setTimeout(() => void tendBilling().catch(err => log.error({ err }, 'job')), 20_000).unref()
   return () => timers.forEach(clearInterval)
 }

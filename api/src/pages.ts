@@ -1,6 +1,6 @@
 import { onColor } from './player.ts'
 
-const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+export const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 export type Lang = 'cs' | 'en'
 export const TXT = {
   cs: { schedule: 'Program', history: 'Co hrálo', requests: 'Písničky na přání', ondemand: 'K poslechu', podcasts: 'Podcasty', listen: 'Poslouchat', empty: 'Zatím tu nic není.', search: 'Hledat interpreta nebo skladbu', name: 'Vaše jméno', message: 'Vzkaz', send: 'Poslat přání', sent: 'Děkujeme, přání jsme přijali.', limit: 'Dnes už jste poslali přání, zkuste to prosím později.', choose: 'Vyberte skladbu.', now: 'Právě vysíláme', download: 'Stáhnout', subscribe: 'Odebírat (RSS)', chapters: 'Kapitoly' },

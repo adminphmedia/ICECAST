@@ -1,3 +1,4 @@
+import { capacity } from '../operations.ts'
 import { type App, z, Id } from '../http.ts'
 import { q, one, tx, type Row } from '../db.ts'
 import { audit, isStaff, maskIp, stationOf } from '../auth.ts'
@@ -119,7 +120,7 @@ export default async function (app: App) {
     const pending = s.applied_revision < s.desired_revision
     return { ...(await stationViews([s]))[0]!, deployment: { status: s.apply_error ? 'failed' : pending ? 'pending' : 'deployed', at: s.last_seen_at, error: s.apply_error ?? null } }
   }
-  const nodeFor = async (id?: string) => { const n = await one('select * from nodes where $1::uuid is null or id=$1 order by created_at limit 1', [id ?? null]); if (!n) throw invalid('nodeId', 'not_found', 'Unknown server'); return n }
+  const nodeFor = async (want?: string) => { const id = want ?? (await capacity()).recommendedNodeId, n = await one('select * from nodes where $1::uuid is null or id=$1 order by created_at limit 1', [id ?? null]); if (!n) throw invalid('nodeId', 'not_found', 'Unknown server'); return n }
 
   app.get('/stations', { ...R, schema: { querystring: z.object({ customerId: z.uuid().optional(), search: z.string().max(100).optional() }) } }, async req =>
     stationViews(await q("select * from stations where ($1::uuid[] is null or id=any($1)) and ($2::uuid is null or customer_id=$2) and ($3::text is null or name ilike '%'||$3||'%') order by lower(name)", [req.actor.stationIds && [...req.actor.stationIds], req.query.customerId ?? null, req.query.search || null])))

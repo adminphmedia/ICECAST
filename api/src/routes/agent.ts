@@ -7,13 +7,14 @@ import { q, one, type Row } from '../db.ts'
 import { newToken, sha256, derive } from '../crypto.ts'
 import { ApiError, notFound } from '../errors.ts'
 import { playoutLeads, publish } from '../playout.ts'
-import { addEvent, bus, watchedStations, instanceReport, live, nowPlaying, setNowPlaying, type NodeReport, type TrackDetail } from '../live.ts'
+import { addEvent, bus, watchedStations, listenersOf, live, nowPlaying, setNowPlaying, type NodeReport, type TrackDetail } from '../live.ts'
 import { desiredState } from '../compile.ts'
 import { deviceOf, geoAvailable, geoPath, lookup, playerOf } from '../geo.ts'
 import { mediaPath } from '../media.ts'
 import { env } from '../env.ts'
 import { metadataOf, offer } from '../metadata.ts'
 import { MIME, storeClip } from '../clips.ts'
+import { spotOnAir } from '../ads.ts'
 import { agentProblem, recordGap } from '../incidents.ts'
 import type { LevelFrame, LevelMinute, SegmentReport } from '../monitoring.ts'
 
@@ -120,7 +121,7 @@ export default async function (app: App) {
   app.get('/agent/media/geo', { ...pub, schema: { hide: true } }, async (req, rep) => { await nodeOf(req); if (!geoAvailable()) throw notFound(); rep.type('application/octet-stream'); return rep.send(createReadStream(geoPath)) })
   app.get('/agent/media/:id', { ...pub, schema: { hide: true, params: Id } }, async (req, rep) => {
     const n = await nodeOf(req)
-    const m = await one('select m.* from media_files m left join stations s on s.id=m.station_id where m.id=$1 and (m.station_id is null or s.node_id=$2)', [req.params.id, n.id])
+    const m = await one('select m.* from media_files m left join stations s on s.id=m.station_id where m.id=$1 and (m.station_id is null or s.node_id=$2 or s.network->>\'standbyNodeId\'=$2::text)', [req.params.id, n.id])
     if (!m) throw notFound()
     rep.type('application/octet-stream').header('Content-Length', m.size_bytes)
     return rep.send(createReadStream(mediaPath(m.id)))
@@ -155,7 +156,7 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       const st = (await one('select * from stations where id=$1', [stationId]))!
       // The engine shows the name of the station while nothing has a title. That is not a song.
       if (!artist && title === st.name) return
-      const listeners = outs.reduce((s, o) => s + (instanceReport(o.instance_id)?.mounts.find(m => m.mountName === o.mount_name)?.listeners ?? 0), 0)
+      const listeners = listenersOf(st, outs)
       const song = playing.get(stationId), stream = metadataOf(st).inputs.find(i => i.type === 'icy')
       // A song of the AutoDJ is known in detail from the library.
       const known = song && time.getTime() - song.at < 20e3 && song.title === title ? song.detail : {}
@@ -163,8 +164,12 @@ async function onEvent(n: Row, e: SyncBody['events'][number]) {
       return
     }
     case 'dj-track': {
-      const f = stationId && await one("select m.*, s.slug, s.data sdata from media_files m join stations s on s.id=m.station_id where m.id=$1 and s.id=$2", [known(e.trackId), stationId]), by = str('by')
+      const f = stationId && await one("select m.*, s.slug, s.data sdata from media_files m join stations s on s.id=$2 where m.id=$1 and (m.station_id=s.id or m.kind='spot')", [known(e.trackId), stationId]), by = str('by')
       if (!f) return
+      if (f.kind === 'spot') {
+        const st = (await one('select * from stations where id=$1', [stationId]))!, outs = await q('select id, instance_id, mount_name from outputs where station_id=$1 and enabled', [stationId])
+        return spotOnAir(st.id, known(e.playlistId), f.id, time, listenersOf(st, outs))
+      }
       if (by.startsWith('request:')) await q("update song_requests set status='played' where id=$1", [known(by.slice(8))])
       const title = f.meta.title ?? f.name.replace(/\.[^.]+$/, '')
       const detail = { album: f.meta.album ?? null, year: f.meta.year ?? null, isrc: f.meta.isrc ?? null, durationMs: f.meta.seconds ? Math.round(f.meta.seconds * 1000) : null, fileId: f.id as string, ...(f.meta.hasArtwork ? { artworkUrl: `${env.publicUrl}/api/v1/public/stations/${f.slug}/artwork/${f.id}` } : {}) }

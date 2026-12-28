@@ -19,6 +19,8 @@ export const env = {
   dataDir: process.env.ORCA_DATA_DIR ?? '/data',
   /** Written by update.sh. */
   stateDir: process.env.ORCA_STATE_DIR ?? '/state',
+  /** Folder for further copies of backups, usually on another machine. */
+  backupCopyDir: process.env.ORCA_BACKUP_COPIES ?? '/backup-copy',
   trustProxy: process.env.TRUST_PROXY === '1',
   /** How the API reaches Icecast on the same machine, for listening in the administration. */
   localNodeHost: process.env.ORCA_NODE_HOST ?? '127.0.0.1',
