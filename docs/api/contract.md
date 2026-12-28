@@ -1,8 +1,8 @@
-# API kontrakt – ORCA STREAM API (v1, návrh 2.0)
+# API kontrakt – ORCA STREAM API (v1, server 0.5.0)
 
 Backend pro administraci. UI (Lovable) mluví **jen** s tímto API, nikdy přímo s Icecastem. Icecast **2.5.0**, volitelně Icecast KH.
 
-Označení **[E1]–[E5]** je etapa. Sekce 1–11 a 13 jsou E1 a staví se teď. Sekce 14–17 jsou návrh pro obrazovky dalších etap, pole se ještě mohou změnit. V E1 vracejí 501 `not_available`, UI ukáže stav „připravujeme“. Které moduly jsou živé, říká `GET /system/features` → `{features: Record<string, boolean>}` (klíč = modul, např. `monitoring`, `archive`).
+Označení **[E1]–[E5]** je etapa. Všechny sekce jsou hotové a odpovídají serveru 0.5.0. Starší server na novější cesty odpoví 404 nebo 501 `not_available`, UI pak ukáže, že je potřeba aktualizace. Které moduly jsou živé, říká `GET /system/features` → `{features: Record<string, boolean>}` (klíč = modul, např. `monitoring`, `archive`).
 
 ## 1. Základy
 
@@ -717,7 +717,7 @@ Hotové části jsou v 15c a 16. Webové studio je v 17b, passkey a přihlášen
 - SSE událost `server` a varování na dashboardu nesou `instanceId`.
 - Typy aktivity navíc: `source-held` (zdroj odstavený po častých výpadcích), `service-failed`.
 - `restartRequired` a `requiresRestart` jsou v této verzi vždy `false`.
-- `GET /system/features` → `{features:{klíč:boolean}}`. Hotové: `stations, instances, nodes, routing, encoders, processing, media, metadata, inspector, statistics, players, users, customers, apikeys, domains, backups, logs, audit, docs`. Připravujeme: `monitoring, incidents, archive, autodj, audience, music, reports, automation, billing, ads, intelligence, dab, failover, digital-twin, observatory, quality, economics, encoders-monitoring`.
+- `GET /system/features` → `{features:{klíč:boolean}}`. V 0.5.0 jsou hotové všechny: `stations, instances, nodes, routing, encoders, processing, media, metadata, playout, inspector, statistics, players, users, customers, apikeys, domains, backups, logs, audit, docs, monitoring, incidents, archive, quality, encoders-monitoring, notifications, autodj, library, schedule, djs, integrations, access, podcasts, public-pages, audience, music, reports, automation, billing, ads, failover, economics, status-page, tickets, approvals, mcp, passkeys, sso, privacy, capacity, bulk, import, experience, web-studio, studio-agents, intelligence, signal-dna, patterns, dab, digital-twin, observatory, codec-test`.
 - Názvy tlačítek, na které odkazuje dokumentace: *Znovu povolit / Allow again* (odstavený zdroj), *Automaticky / Automatic* (zrušení ručního přepnutí), *Zobrazit změny / Show changes*, *Použít / Apply*, *Obnovit / Restore*, *Vygenerovat nové heslo / Generate new password*, *Ověřit / Verify*, *Přidat uzel / Add node*, *Stáhnout CSV / Download CSV*.
 
 ## 20. Odbavovací programy [hotovo]
